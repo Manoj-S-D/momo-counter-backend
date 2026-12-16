@@ -1,63 +1,54 @@
-import { useState } from 'react';
-import { Link, NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet } from 'react-router-dom';
 import { useOwnerLayoutData } from '@/hooks/useOwnerLayoutData';
-import { APP_CONFIG } from '@/config/app.config';
-import { cn } from '@/lib/utils';
-import ApperIcon from '@/components/ApperIcon';
 import UserMenu from '@/components/UserMenu';
-import { ErrorBoundary } from '@/components/ui/error-boundary';
+import ApperIcon from '@/components/ApperIcon';
 
-/**
- * Placeholder owner shell — a plain top bar so the app is navigable before it is designed.
- * Overwrite it with the app's own shell (Platform Contract §12). Whatever the shape, keep
- * the parts: nav from useOwnerLayoutData(), UserMenu once, the page through <Outlet /> in
- * <main>. This is a layout route: it receives no `children` prop.
- */
 export default function OwnerLayout() {
-  const { user, logout, homeRoute, navItems, navGroups, initials, displayName, counts } = useOwnerLayoutData();
-  const grouped = navGroups.length ? navGroups : [{ label: null, items: navItems }];
-  const [navOpen, setNavOpen] = useState(false);
-
-  const nav = grouped.map((g, i) => (
-    <div key={g.label ?? `g-${i}`} className="flex flex-wrap items-center gap-1">
-      {g.label && <span className="px-2 text-xs uppercase tracking-wide text-muted-foreground">{g.label}</span>}
-      {g.items.map((item) => (
-        <NavLink
-          key={item.to}
-          to={item.to}
-          end={item.to === '/'}
-          onClick={() => setNavOpen(false)}
-          className={({ isActive }) => cn(
-            'flex items-center gap-2 rounded-md px-3 py-2 text-sm',
-            isActive ? 'bg-sidebar-accent text-sidebar-accent-foreground' : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground',
-          )}
-        >
-          <ApperIcon name={item.icon ?? 'Circle'} size={18} />
-          <span>{item.label}</span>
-          {counts[item.to] != null && <span className="text-xs text-muted-foreground">{counts[item.to]}</span>}
-        </NavLink>
-      ))}
-    </div>
-  ));
+  const { navItems, displayName } = useOwnerLayoutData();
 
   return (
-    <div className="min-h-svh bg-background text-foreground">
-      <header className="flex h-(--spacing-header) items-center gap-4 border-b border-border px-4">
-        <Link to={homeRoute} className="flex items-center gap-2 font-heading text-lg">
-          <ApperIcon name={APP_CONFIG.icon} size={20} /> {APP_CONFIG.name}
-        </Link>
-        <nav className="hidden items-center gap-1 md:flex">{nav}</nav>
-        <button type="button" className="md:hidden" aria-label="Toggle navigation" onClick={() => setNavOpen((o) => !o)}>
-          <ApperIcon name="Menu" size={22} />
-        </button>
-        <div className="ml-auto">
-          <UserMenu user={user} initials={initials} displayName={displayName} logout={logout} />
+    <div className="min-h-screen bg-background text-foreground md:grid md:grid-cols-[224px_1fr]">
+      <aside className="bg-foreground text-background md:sticky md:top-0 md:h-screen">
+        <div className="flex items-center gap-3 border-b border-background/15 px-5 py-5">
+          <div className="grid h-10 w-10 place-items-center rounded-xl bg-highlight text-highlight-foreground">
+            <ApperIcon name="Soup" size={21} />
+          </div>
+          <div>
+            <p className="font-semibold tracking-tight">Momo Counter</p>
+            <p className="text-xs text-background/65">Shop POS</p>
+          </div>
         </div>
-      </header>
-      {navOpen && <nav className="flex flex-col gap-1 border-b border-border p-2 md:hidden">{nav}</nav>}
-      <main className="p-4 md:p-6">
-        <ErrorBoundary><Outlet /></ErrorBoundary>
-      </main>
+        <nav className="flex gap-2 overflow-x-auto p-3 md:flex-col">
+          {navItems.map((item) => (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              end={item.path === '/'}
+              className={({ isActive }) =>
+                `flex min-w-fit items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-highlight ${isActive ? 'bg-background/15 text-background' : 'text-background/70 hover:bg-background/10 hover:text-background'}`
+              }
+            >
+              <ApperIcon name={item.icon || 'Circle'} size={17} />
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+        <div className="hidden border-t border-background/15 px-5 py-4 text-xs text-background/60 md:block">
+          Ready for today, {displayName || 'team'}
+        </div>
+      </aside>
+      <div className="min-w-0">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-border bg-background/95 px-5 backdrop-blur md:px-8">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">Counter workspace</p>
+            <p className="text-sm font-semibold">Offline-ready sales</p>
+          </div>
+          <UserMenu />
+        </header>
+        <main className="mx-auto w-full max-w-[1440px] p-4 md:p-8">
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }

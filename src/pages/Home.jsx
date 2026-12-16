@@ -47,6 +47,7 @@ export default function Home() {
   const [notice, setNotice] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [removingId, setRemovingId] = useState(null);
   const [draft, setDraft] = useState({ name: '', category: 'Veg', halfPrice: '', fullPrice: '' });
 
   const categories = ['All', ...new Set(menu.map((item) => item.category))];
@@ -125,10 +126,10 @@ export default function Home() {
   };
 
   const removeMenuItem = (item) => {
-    if (!window.confirm(`Remove ${item.name} from the menu?`)) return;
     const next = menu.filter((entry) => entry.id !== item.id);
     setMenu(next);
     localStorage.setItem(menuKey, JSON.stringify(next));
+    setRemovingId(null);
     setNotice(`${item.name} removed from menu.`);
     window.setTimeout(() => setNotice(''), 3000);
   };
@@ -201,9 +202,15 @@ export default function Home() {
             {menu.map((item) => (
               <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div><p className="font-semibold">{item.name}</p><p className="text-xs text-muted-foreground">{item.category} · Half {currency.format(item.halfPrice)} · Full {currency.format(item.fullPrice)}</p></div>
-                <div className="flex gap-2">
-                  <button onClick={() => startEdit(item)} className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-accent">Edit</button>
-                  <button onClick={() => removeMenuItem(item)} className="rounded-lg border border-destructive/40 px-3 py-2 text-sm text-destructive hover:bg-destructive/10">Remove</button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {removingId === item.id ? <>
+                    <span className="text-xs text-muted-foreground">Remove this item?</span>
+                    <button onClick={() => removeMenuItem(item)} className="rounded-lg bg-destructive px-3 py-2 text-sm font-semibold text-destructive-foreground">Confirm remove</button>
+                    <button onClick={() => setRemovingId(null)} className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-accent">Cancel</button>
+                  </> : <>
+                    <button onClick={() => startEdit(item)} className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-accent">Edit</button>
+                    <button onClick={() => setRemovingId(item.id)} className="rounded-lg border border-destructive/40 px-3 py-2 text-sm text-destructive hover:bg-destructive/10">Remove</button>
+                  </>}
                 </div>
               </div>
             ))}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import ApperIcon from '@/components/ApperIcon';
 
 export const route = { path: '/', layout: 'owner', access: 'authenticated' };
@@ -101,8 +101,10 @@ export default function Home() {
       window.print();
       return;
     }
-    receipt.document.write(`<!doctype html><html><head><title>Bill ${sale.billNumber}</title><style>body{font:14px Arial,sans-serif;max-width:340px;margin:24px auto;color:#222}h1{text-align:center;font-size:21px;margin-bottom:4px}.muted{text-align:center;color:#666;font-size:12px}hr{border:0;border-top:1px dashed #aaa;margin:16px 0}table{width:100%;border-collapse:collapse}td{padding:6px 0}.total{font-size:18px;font-weight:bold}.foot{text-align:center;font-size:12px;margin-top:22px}@media print{button{display:none}}</style></head><body><h1>Momo Counter</h1><p class="muted">Customer Bill</p><hr/><p>Bill: ${sale.billNumber}<br/>Date: ${new Date(sale.createdAt).toLocaleString('en-IN')}<br/>Customer: ${sale.customer}<br/>Paid via: ${sale.paymentMode}</p><hr/><table>${rows}<tr><td class="total">Total</td><td class="total" style="text-align:right">₹${sale.total}</td></tr></table><hr/><p class="foot">Thank you! Visit again.</p><script>window.onload=()=>window.print()<\/script></body></html>`);
+    receipt.document.write(`<!doctype html><html><head><title>Bill ${sale.billNumber}</title><style>body{font:14px Arial,sans-serif;max-width:340px;margin:24px auto;color:#222}h1{text-align:center;font-size:21px;margin-bottom:4px}.muted{text-align:center;color:#666;font-size:12px}hr{border:0;border-top:1px dashed #aaa;margin:16px 0}table{width:100%;border-collapse:collapse}td{padding:6px 0}.total{font-size:18px;font-weight:bold}.foot{text-align:center;font-size:12px;margin-top:22px}</style></head><body><h1>Momo Counter</h1><p class="muted">Customer Bill</p><hr/><p>Bill: ${sale.billNumber}<br/>Date: ${new Date(sale.createdAt).toLocaleString('en-IN')}<br/>Customer: ${sale.customer}<br/>Paid via: ${sale.paymentMode}</p><hr/><table>${rows}<tr><td class="total">Total</td><td class="total" style="text-align:right">₹${sale.total}</td></tr></table><hr/><p class="foot">Thank you! Visit again.</p></body></html>`);
     receipt.document.close();
+    receipt.focus();
+    receipt.print();
   };
 
   const latest = todaySales[0];

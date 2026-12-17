@@ -46,6 +46,8 @@ export default function Home() {
   const [customer, setCustomer] = useState('');
   const [notice, setNotice] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [printerOpen, setPrinterOpen] = useState(false);
+  const [printerMethod, setPrinterMethod] = useState(() => loadLocal('momo-counter-printer-method-v1', 'USB'));
   const [editingId, setEditingId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
   const [draft, setDraft] = useState({ name: '', category: 'Veg', halfPrice: '', fullPrice: '' });
@@ -79,6 +81,11 @@ export default function Home() {
     setCart((current) => current
       .map((row) => row.cartId === cartId ? { ...row, qty: row.qty + delta } : row)
       .filter((row) => row.qty > 0));
+  };
+
+  const savePrinterMethod = (method) => {
+    setPrinterMethod(method);
+    localStorage.setItem('momo-counter-printer-method-v1', JSON.stringify(method));
   };
 
   const saveSale = () => {
@@ -159,16 +166,50 @@ export default function Home() {
           <h1 className="mt-1 text-3xl font-bold tracking-tight">Counter</h1>
           <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>
         </div>
-        <button onClick={() => setMenuOpen((open) => !open)} className="flex h-11 items-center justify-center gap-2 self-start rounded-lg border border-border bg-card px-4 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <ApperIcon name="Settings2" size={17} />
-          {menuOpen ? 'Close menu setup' : 'Manage menu'}
-        </button>
+        <div className="flex flex-wrap gap-2 self-start">
+          <button onClick={() => setPrinterOpen((open) => !open)} className="flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <ApperIcon name="Printer" size={17} />
+            {printerOpen ? 'Close printer setup' : 'Printer setup'}
+          </button>
+          <button onClick={() => setMenuOpen((open) => !open)} className="flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <ApperIcon name="Settings2" size={17} />
+            {menuOpen ? 'Close menu setup' : 'Manage menu'}
+          </button>
+        </div>
       </section>
 
       {notice && (
         <div role="status" className="rounded-lg border border-success/30 bg-success/10 px-4 py-3 text-sm">
           {notice}
         </div>
+      )}
+
+      {printerOpen && (
+        <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+          <div className="mb-4 flex items-start gap-3">
+            <div className="grid h-10 w-10 place-items-center rounded-xl bg-secondary text-secondary-foreground"><ApperIcon name="Printer" size={19} /></div>
+            <div>
+              <h2 className="text-xl font-bold">Printer setup</h2>
+              <p className="text-sm text-muted-foreground">Choose how your Android device is connected. Print bills using the printer available in Android’s print service.</p>
+            </div>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            {[
+              { name: 'USB', icon: 'Cable', detail: 'Connect through a USB OTG adapter. Android may need a compatible printer app or print service.' },
+              { name: 'Bluetooth', icon: 'Bluetooth', detail: 'Pair the printer in Android Settings first. Some thermal models need their maker’s print service.' },
+              { name: 'Wi-Fi / Ethernet', icon: 'Wifi', detail: 'Connect the printer and phone to the same network, then add it through Android’s print service.' },
+            ].map((option) => (
+              <button key={option.name} onClick={() => savePrinterMethod(option.name)} className={`rounded-xl border-2 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${printerMethod === option.name ? 'border-highlight bg-highlight/10' : 'border-border hover:bg-accent'}`}>
+                <span className="flex items-center gap-2 font-semibold"><ApperIcon name={option.icon} size={17} />{option.name}{printerMethod === option.name && <span className="ml-auto text-xs text-highlight">Selected</span>}</span>
+                <span className="mt-2 block text-xs leading-relaxed text-muted-foreground">{option.detail}</span>
+              </button>
+            ))}
+          </div>
+          <div className="mt-4 rounded-lg bg-muted/60 p-4 text-sm leading-relaxed">
+            <p className="font-semibold">How to print a bill</p>
+            <p className="mt-1 text-muted-foreground">Install/pair the printer in Android first, then tap the printer icon beside a saved bill. Android or the browser will show available print options. The app does not silently pair or send raw printer commands; one-tap direct printing depends on a compatible printer service or model-specific bridge.</p>
+          </div>
+        </section>
       )}
 
       {menuOpen && (

@@ -48,6 +48,7 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [printerOpen, setPrinterOpen] = useState(false);
   const [printerMethod, setPrinterMethod] = useState(() => loadLocal('momo-counter-printer-method-v1', 'USB'));
+  const [paperWidth, setPaperWidth] = useState(() => loadLocal('momo-counter-printer-width-v1', 58));
   const [editingId, setEditingId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
   const [draft, setDraft] = useState({ name: '', category: 'Veg', halfPrice: '', fullPrice: '' });
@@ -86,6 +87,12 @@ export default function Home() {
   const savePrinterMethod = (method) => {
     setPrinterMethod(method);
     localStorage.setItem('momo-counter-printer-method-v1', JSON.stringify(method));
+  };
+
+  const savePaperWidth = (width) => {
+    const nextWidth = Number(width);
+    setPaperWidth(nextWidth);
+    localStorage.setItem('momo-counter-printer-width-v1', JSON.stringify(nextWidth));
   };
 
   const saveSale = () => {
@@ -150,11 +157,20 @@ export default function Home() {
       window.print();
       return;
     }
-    receipt.document.write(`<!doctype html><html><head><title>Bill ${sale.billNumber}</title><style>body{font:14px Arial,sans-serif;max-width:340px;margin:24px auto;color:#222}h1{text-align:center;font-size:21px;margin-bottom:4px}.muted{text-align:center;color:#666;font-size:12px}hr{border:0;border-top:1px dashed #aaa;margin:16px 0}table{width:100%;border-collapse:collapse}td{padding:6px 0}.total{font-size:18px;font-weight:bold}.foot{text-align:center;font-size:12px;margin-top:22px}</style></head><body><h1>Momo Counter</h1><p class="muted">Customer Bill</p><hr/><p>Bill: ${sale.billNumber}<br/>Date: ${new Date(sale.createdAt).toLocaleString('en-IN')}<br/>Customer: ${sale.customer}<br/>Paid via: ${sale.paymentMode}</p><hr/><table>${rows}<tr><td class="total">Total</td><td class="total" style="text-align:right">₹${sale.total}</td></tr></table><hr/><p class="foot">Thank you! Visit again.</p></body></html>`);
+    receipt.document.write(`<!doctype html><html><head><title>Bill ${sale.billNumber}</title><style>@page{size:${paperWidth}mm auto;margin:2mm}body{font:14px Arial,sans-serif;width:${paperWidth - 4}mm;max-width:100%;margin:4mm auto;color:#222}h1{text-align:center;font-size:21px;margin-bottom:4px}.muted{text-align:center;color:#666;font-size:12px}hr{border:0;border-top:1px dashed #aaa;margin:16px 0}table{width:100%;border-collapse:collapse}td{padding:6px 0}.total{font-size:18px;font-weight:bold}.foot{text-align:center;font-size:12px;margin-top:22px}</style></head><body><h1>Momo Counter</h1><p class="muted">Customer Bill</p><hr/><p>Bill: ${sale.billNumber}<br/>Date: ${new Date(sale.createdAt).toLocaleString('en-IN')}<br/>Customer: ${sale.customer}<br/>Paid via: ${sale.paymentMode}</p><hr/><table>${rows}<tr><td class="total">Total</td><td class="total" style="text-align:right">₹${sale.total}</td></tr></table><hr/><p class="foot">Thank you! Visit again.</p></body></html>`);
     receipt.document.close();
     receipt.focus();
     receipt.print();
   };
+
+  const testPrint = () => printBill({
+    billNumber: 'PRINTER-TEST',
+    createdAt: new Date().toISOString(),
+    customer: 'Printer setup test',
+    paymentMode: printerMethod,
+    items: [{ name: 'Test momo', plate: 'Full', qty: 1, price: 1 }],
+    total: 1,
+  });
 
   const latest = todaySales[0];
 
@@ -190,7 +206,7 @@ export default function Home() {
             <div className="grid h-10 w-10 place-items-center rounded-xl bg-secondary text-secondary-foreground"><ApperIcon name="Printer" size={19} /></div>
             <div>
               <h2 className="text-xl font-bold">Printer setup</h2>
-              <p className="text-sm text-muted-foreground">Choose how your Android device is connected. Print bills using the printer available in Android’s print service.</p>
+              <p className="text-sm text-muted-foreground">Select the printer type you plan to use. The connection itself is managed by Android’s installed print service.</p>
             </div>
           </div>
           <div className="grid gap-3 md:grid-cols-3">
@@ -200,14 +216,23 @@ export default function Home() {
               { name: 'Wi-Fi / Ethernet', icon: 'Wifi', detail: 'Connect the printer and phone to the same network, then add it through Android’s print service.' },
             ].map((option) => (
               <button key={option.name} onClick={() => savePrinterMethod(option.name)} className={`rounded-xl border-2 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${printerMethod === option.name ? 'border-highlight bg-highlight/10' : 'border-border hover:bg-accent'}`}>
-                <span className="flex items-center gap-2 font-semibold"><ApperIcon name={option.icon} size={17} />{option.name}{printerMethod === option.name && <span className="ml-auto text-xs text-highlight">Selected</span>}</span>
+                <span className="flex items-center gap-2 font-semibold"><ApperIcon name={option.icon} size={17} />{option.name}{printerMethod === option.name && <span className="ml-auto text-xs text-highlight">Preferred</span>}</span>
                 <span className="mt-2 block text-xs leading-relaxed text-muted-foreground">{option.detail}</span>
               </button>
             ))}
           </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+            <label className="text-xs font-semibold text-muted-foreground">Receipt paper width
+              <select value={paperWidth} onChange={(event) => savePaperWidth(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground sm:max-w-xs">
+                <option value={58}>58 mm thermal roll</option>
+                <option value={80}>80 mm thermal roll</option>
+              </select>
+            </label>
+            <button onClick={testPrint} className="flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90"><ApperIcon name="PrinterCheck" size={16} />Print test receipt</button>
+          </div>
           <div className="mt-4 rounded-lg bg-muted/60 p-4 text-sm leading-relaxed">
-            <p className="font-semibold">How to print a bill</p>
-            <p className="mt-1 text-muted-foreground">Install/pair the printer in Android first, then tap the printer icon beside a saved bill. Android or the browser will show available print options. The app does not silently pair or send raw printer commands; one-tap direct printing depends on a compatible printer service or model-specific bridge.</p>
+            <p className="font-semibold">How printing works</p>
+            <p className="mt-1 text-muted-foreground">Connect or pair the printer in Android, and install its print service if needed. Print test receipt opens the Android/browser print screen so you can select the printer. USB OTG, Bluetooth, and Wi-Fi work only when the printer’s Android print service supports that connection. The app cannot silently pair or send generic commands to every printer.</p>
           </div>
         </section>
       )}

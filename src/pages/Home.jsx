@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import ApperIcon from '@/components/ApperIcon';
 
-export const route = { path: '/', layout: 'owner', access: 'authenticated' };
+export const route = { path: '/', layout: 'public', access: 'public' };
 export const nav = { label: 'Counter', icon: 'ShoppingBasket', order: 1 };
 
 const DEFAULT_MENU = [

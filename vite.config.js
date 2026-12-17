@@ -4,11 +4,12 @@ import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
 
 export default defineConfig({
+  base: process.env.GITHUB_PAGES === 'true' ? '/momo-counter-backend/' : '/',
   plugins: [react(), tailwindcss()],
   build: { target: "esnext" },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src')    
+      '@': path.resolve(__dirname, './src')
     }
   }
 });

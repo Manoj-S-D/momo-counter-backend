@@ -32,9 +32,57 @@ export async function signIn(email, password) {
   return unwrap(await backend.auth.signIn.email({ email, password }), 'Sign-in failed');
 }
 
-export async function signUp(email, password, name) {
+export async function checkPlatformAdmin() {
   const backend = getPosBackend();
-  return unwrap(await backend.auth.signUp.email({ email, password, name }), 'Account creation failed');
+  if (!backend) return false;
+  const row = unwrap(
+    await backend.from('platform_admins').select('user_id').limit(1),
+    'Could not verify administrator access',
+  ) || [];
+  return row.length > 0;
+}
+
+export async function getShopSubscription(shopId) {
+  if (!shopId) return null;
+  const backend = getPosBackend();
+  return unwrap(
+    await backend.from('subscriptions').select('plan,status,starts_at,ends_at,upgrade_url').eq('shop_id', shopId).maybeSingle(),
+    'Could not load subscription',
+  );
+}
+
+export async function getSubscriptionNotifications(shopId) {
+  if (!shopId) return [];
+  const backend = getPosBackend();
+  return unwrap(
+    await backend.from('subscription_notifications').select('id,title,message,due_at,read_at').eq('shop_id', shopId).order('due_at', { ascending: false }).limit(20),
+    'Could not load notifications',
+  ) || [];
+}
+
+export async function markSubscriptionNotificationRead(notificationId) {
+  const backend = getPosBackend();
+  unwrap(
+    await backend.from('subscription_notifications').update({ read_at: new Date().toISOString() }).eq('id', notificationId),
+    'Could not mark notification as read',
+  );
+}
+
+export async function adminApiRequest(path, session, options = {}) {
+  const baseUrl = import.meta.env.VITE_POS_ADMIN_API_URL;
+  if (!baseUrl) throw new Error('Admin service is not connected yet.');
+  if (!session?.access_token) throw new Error('Please sign in again.');
+  const response = await fetch(`${baseUrl.replace(/\/$/, '')}${path}`, {
+    ...options,
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${session.access_token}`,
+      ...(options.headers || {}),
+    },
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || 'Admin request failed.');
+  return body;
 }
 
 export async function signOut() {
@@ -55,31 +103,6 @@ export async function findMyShop() {
     'Could not load shop',
   );
   return { ...shop, role: memberships[0].role };
-}
-
-export async function createShop(name, userId) {
-  const backend = getPosBackend();
-  let shop = unwrap(
-    await backend.from('shops').select('id, name').eq('owner_user_id', userId).maybeSingle(),
-    'Could not check for an existing shop',
-  );
-  if (!shop) {
-    shop = unwrap(
-      await backend.from('shops').insert({ name: name.trim(), owner_user_id: userId }).select('id, name').single(),
-      'Could not create shop',
-    );
-  }
-  const existingMembership = unwrap(
-    await backend.from('shop_memberships').select('id').eq('shop_id', shop.id).eq('user_id', userId).maybeSingle(),
-    'Could not check shop access',
-  );
-  if (!existingMembership) {
-    unwrap(
-      await backend.from('shop_memberships').insert({ shop_id: shop.id, user_id: userId, role: 'owner' }),
-      'Shop created, but its owner access could not be added. Please retry.',
-    );
-  }
-  return { ...shop, role: 'owner' };
 }
 
 const menuFromRow = (row) => ({

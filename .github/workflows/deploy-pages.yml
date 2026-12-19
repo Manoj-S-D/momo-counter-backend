@@ -34,6 +34,7 @@ jobs:
           GITHUB_PAGES: 'true'
           AMPLIFY_BACKEND_URL: ${{ vars.AMPLIFY_BACKEND_URL }}
           AMPLIFY_BACKEND_PUBLISHABLE_KEY: ${{ vars.AMPLIFY_BACKEND_PUBLISHABLE_KEY }}
+          VITE_POS_ADMIN_API_URL: ${{ vars.VITE_POS_ADMIN_API_URL }}
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -1,0 +1,129 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Momo Counter owner-only account and subscription service
+Parameters:
+  BackendUrl:
+    Type: String
+    Description: Production Amplify Gen 3 backend URL
+  BackendPublishableKey:
+    Type: String
+    Description: Amplify public key used to verify the signed-in user's RLS identity
+  BackendBranchArn:
+    Type: String
+    Description: Exact production backend branch ARN for least-privilege access
+  AdminOrigins:
+    Type: CommaDelimitedList
+    Default: https://manoj-s-d.github.io,https://momo-counter-backend.amplify.app
+  EnableReminders:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Enable daily SES email and in-app subscription reminders after sender verification
+  SesSenderEmail:
+    Type: String
+    Default: ''
+    Description: Verified Amazon SES sender address; required when enabling reminders
+  SesIdentityArn:
+    Type: String
+    Default: ''
+    Description: Verified SES identity ARN allowed to send renewal reminders
+  SesRegion:
+    Type: String
+    Default: ap-south-1
+Conditions:
+  RemindersEnabled: !And
+    - !Equals [!Ref EnableReminders, 'true']
+    - !Not [!Equals [!Ref SesSenderEmail, '']]
+    - !Not [!Equals [!Ref SesIdentityArn, '']]
+Resources:
+  AdminHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: !Ref AdminOrigins
+        AllowHeaders: [authorization, content-type]
+        AllowMethods: [GET, POST, PATCH, OPTIONS]
+        MaxAge: 600
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+  AdminApiExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: AmplifyBackendAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: amplifygen3:Connect
+                Resource: !Ref BackendBranchArn
+              - Effect: Allow
+                Action: signin:CreateOAuth2Token
+                Resource: !Sub 'arn:aws:signin:${AWS::Region}:${AWS::AccountId}:service-principal/amplifygen3.amazonaws.com'
+  AdminApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: index.handler
+      Runtime: nodejs22.x
+      MemorySize: 512
+      Timeout: 30
+      Role: !GetAtt AdminApiExecutionRole.Arn
+      Environment:
+        Variables:
+          AMPLIFY_BACKEND_URL: !Ref BackendUrl
+          AMPLIFY_BACKEND_PUBLISHABLE_KEY: !Ref BackendPublishableKey
+          ALLOWED_ORIGINS: !Join [',', !Ref AdminOrigins]
+          SES_SENDER_EMAIL: !Ref SesSenderEmail
+          SES_REGION: !Ref SesRegion
+      Events:
+        AdminApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref AdminHttpApi
+            Path: /{proxy+}
+            Method: ANY
+  SesSendPolicy:
+    Type: AWS::IAM::Policy
+    Condition: RemindersEnabled
+    Properties:
+      PolicyName: SendSubscriptionReminders
+      Roles: [!Ref AdminApiExecutionRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: ses:SendEmail
+            Resource: !Ref SesIdentityArn
+  DailyRenewalReminder:
+    Type: AWS::Events::Rule
+    Condition: RemindersEnabled
+    Properties:
+      Description: Run subscription reminders daily at 4 AM India time
+      ScheduleExpression: cron(30 22 * * ? *)
+      State: ENABLED
+      Targets:
+        - Id: SubscriptionReminderLambda
+          Arn: !GetAtt AdminApiFunction.Arn
+          Input: '{"source":"aws.events","detail-type":"Scheduled Event"}'
+  DailyRenewalReminderPermission:
+    Type: AWS::Lambda::Permission
+    Condition: RemindersEnabled
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AdminApiFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt DailyRenewalReminder.Arn
+Outputs:
+  AdminApiUrl:
+    Description: Owner-only POS administration API
+    Value: !Sub 'https://${AdminHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'

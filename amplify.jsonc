@@ -10,7 +10,8 @@
     "auth": {
       "appName": "Momo Counter",
       "emailAndPassword": {
-        "enabled": true
+        "enabled": true,
+        "disableSignUp": true
       },
       "trustedOrigins": [
         "https://manoj-s-d.github.io"

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { createShop as createCloudShop, findMyShop, getPosBackend, getSession, isNetworkFailure, loadShopData, removeMenuItem as removeCloudMenuItem, saveMenuItem as saveCloudMenuItem, saveSale as saveCloudSale, seedMenu, signIn, signOut, signUp } from '@/services/posBackend';
+import { checkPlatformAdmin, findMyShop, getPosBackend, getSession, getShopSubscription, getSubscriptionNotifications, isNetworkFailure, loadShopData, markSubscriptionNotificationRead, removeMenuItem as removeCloudMenuItem, saveMenuItem as saveCloudMenuItem, saveSale as saveCloudSale, seedMenu, signIn, signOut } from '@/services/posBackend';
 import ApperIcon from '@/components/ApperIcon';
+import PlatformAdminPanel from '@/components/PlatformAdminPanel';
 import { addSaleToDailySummary, emptyDailySummary, getBusinessDate, PAYMENT_MODES } from '@/utils/posMetrics';
 
 export const route = { path: '/', layout: 'public', access: 'public' };
@@ -56,6 +57,12 @@ function escapeHtml(value) {
   })[character]);
 }
 
+function daysUntilExpiry(endDate) {
+  if (!endDate) return null;
+  const today = getBusinessDate();
+  return Math.ceil((Date.parse(endDate + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
+}
+
 export default function Home() {
   const [sales, setSales] = useState(() => loadLocal(salesKey, []));
   const [dailySummary, setDailySummary] = useState(null);
@@ -80,13 +87,14 @@ export default function Home() {
   const [shop, setShop] = useState(null);
   const [cloudLoading, setCloudLoading] = useState(Boolean(cloud));
   const [cloudError, setCloudError] = useState('');
-  const [authMode, setAuthMode] = useState('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [accountName, setAccountName] = useState('');
-  const [newShopName, setNewShopName] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [savingSale, setSavingSale] = useState(false);
+  const [platformAdmin, setPlatformAdmin] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [subscription, setSubscription] = useState(null);
+  const [subscriptionNotifications, setSubscriptionNotifications] = useState([]);
 
   useEffect(() => {
     const refreshBusinessDate = () => setBusinessDate(getBusinessDate());
@@ -113,10 +121,15 @@ export default function Home() {
     setCloudLoading(true);
     setCloudError('');
     (async () => {
+      const adminAccess = await checkPlatformAdmin();
+      if (!active) return;
+      setPlatformAdmin(adminAccess);
       const memberShop = await findMyShop();
       if (!active) return;
       if (!memberShop) {
         setShop(null);
+        setSubscription(null);
+        setSubscriptionNotifications([]);
         setSales([]);
         setDailySummary(null);
         setDailySummaryDate('');
@@ -126,16 +139,22 @@ export default function Home() {
       let pending = [];
       try { pending = JSON.parse(localStorage.getItem(outboxKey(memberShop.id)) || '[]'); } catch { pending = []; }
       const data = await loadShopData(memberShop.id, pending);
+      const [memberSubscription, reminders] = await Promise.all([
+        getShopSubscription(memberShop.id),
+        getSubscriptionNotifications(memberShop.id),
+      ]);
       if (!active) return;
       if (!data.menu.length) {
         data.menu = await seedMenu(memberShop.id, DEFAULT_MENU);
       }
       setShop(memberShop);
+      setSubscription(memberSubscription);
+      setSubscriptionNotifications(reminders);
       setMenu(data.menu);
       setSales(data.sales);
       setDailySummary(data.dailySummary);
       setDailySummaryDate(data.businessDate);
-      saveCloudCache(session.user.id, { shop: memberShop, menu: data.menu, sales: data.sales, dailySummary: data.dailySummary, businessDate: data.businessDate });
+        saveCloudCache(session.user.id, { shop: memberShop, menu: data.menu, sales: data.sales, dailySummary: data.dailySummary, businessDate: data.businessDate, subscription: memberSubscription, subscriptionNotifications: reminders });
     })().catch((error) => {
       if (!active) return;
       const cached = isNetworkFailure(error) ? loadCloudCache(session.user.id) : null;
@@ -145,6 +164,8 @@ export default function Home() {
         const mergedSales = new Map();
         [...(cached.sales || []), ...pending.filter((bill) => getBusinessDate(bill.createdAt) === businessDate)].forEach((bill) => mergedSales.set(bill.id, bill));
         setShop(cached.shop);
+        setSubscription(cached.subscription || null);
+        setSubscriptionNotifications(cached.subscriptionNotifications || []);
         setMenu(cached.menu || []);
         setSales([...mergedSales.values()].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 8));
         setDailySummary(cached.businessDate === businessDate ? cached.dailySummary || emptyDailySummary() : emptyDailySummary());
@@ -200,6 +221,8 @@ export default function Home() {
   const todayBillCount = activeDailySummary
     ? PAYMENT_MODES.reduce((sum, payment) => sum + activeDailySummary[payment].count, 0)
     : todaySales.length;
+  const subscriptionDaysRemaining = daysUntilExpiry(subscription?.ends_at);
+  const subscriptionExpired = Boolean(subscription && (subscription.status !== 'active' || subscriptionDaysRemaining < 0));
 
   const addItem = (item, plate) => {
     const price = plate === 'Half' ? item.halfPrice : item.fullPrice;
@@ -230,7 +253,7 @@ export default function Home() {
   };
 
   const saveSale = async () => {
-    if (!cart.length || savingSale) return;
+    if (!cart.length || savingSale || subscriptionExpired) return;
     setSavingSale(true);
     try {
       const bill = {
@@ -364,12 +387,10 @@ export default function Home() {
     setAuthBusy(true);
     setCloudError('');
     try {
-      if (authMode === 'signup') await signUp(email.trim(), password, accountName.trim());
-      else await signIn(email.trim(), password);
+      await signIn(email.trim(), password);
       const activeSession = await getSession();
       if (!activeSession) {
-        setAuthMode('signin');
-        setCloudError('Check your email if verification is required, then sign in.');
+        setCloudError('Sign-in did not finish. Please try again.');
       } else {
         setCloudLoading(true);
         setSession(activeSession);
@@ -381,42 +402,19 @@ export default function Home() {
     }
   };
 
-  const submitShop = async (event) => {
-    event.preventDefault();
-    if (!session?.user?.id) return;
-    setAuthBusy(true);
-    setCloudError('');
-    try {
-      const created = await createCloudShop(newShopName, session.user.id);
-      const starterMenu = await seedMenu(created.id, DEFAULT_MENU);
-      const starterSummary = emptyDailySummary();
-      setShop(created);
-      setMenu(starterMenu);
-      setSales([]);
-      setDailySummary(starterSummary);
-      setDailySummaryDate(businessDate);
-      saveCloudCache(session.user.id, { shop: created, menu: starterMenu, sales: [], dailySummary: starterSummary, businessDate });
-    } catch (error) {
-      setCloudError(error.message || 'Could not create the shop. Please retry.');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
   if (cloud && cloudLoading) return <div className="mx-auto max-w-lg rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">Connecting to your shop…</div>;
 
   if (cloud && !session) return (
     <section className="mx-auto max-w-md rounded-2xl border border-border bg-card p-6 shadow-sm">
-      <h1 className="text-2xl font-bold">{authMode === 'signup' ? 'Create your shop account' : 'Sign in to Momo Counter'}</h1>
-      <p className="mt-2 text-sm text-muted-foreground">Your tickets and menu are private to your shop account.</p>
+      <h1 className="text-2xl font-bold">Sign in to Momo Counter</h1>
+      <p className="mt-2 text-sm text-muted-foreground">Your administrator will provide your account access.</p>
       {cloudError && <p role="alert" className="mt-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{cloudError}</p>}
       <form onSubmit={submitAuth} className="mt-5 space-y-3">
-        {authMode === 'signup' && <label className="block text-sm font-medium">Your name<input required value={accountName} onChange={(event) => setAccountName(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>}
         <label className="block text-sm font-medium">Email<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>
-        <label className="block text-sm font-medium">Password<input required minLength="8" type="password" autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>
-        <button disabled={authBusy} className="h-11 w-full rounded-lg bg-primary px-4 font-semibold text-primary-foreground disabled:opacity-60">{authBusy ? 'Please wait…' : authMode === 'signup' ? 'Create account' : 'Sign in'}</button>
+        <label className="block text-sm font-medium">Password<input required type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>
+        <button disabled={authBusy} className="h-11 w-full rounded-lg bg-primary px-4 font-semibold text-primary-foreground disabled:opacity-60">{authBusy ? 'Please wait…' : 'Sign in'}</button>
       </form>
-      <button onClick={() => { setAuthMode(authMode === 'signup' ? 'signin' : 'signup'); setCloudError(''); }} className="mt-4 text-sm font-medium underline underline-offset-4">{authMode === 'signup' ? 'Already have an account? Sign in' : 'New shop? Create an account'}</button>
+      <p className="mt-4 text-xs text-muted-foreground">Need access? Contact the POS administrator.</p>
     </section>
   );
 
@@ -425,21 +423,23 @@ export default function Home() {
       <h1 className="text-xl font-bold">Could not open your shop</h1>
       <p role="alert" className="mt-3 text-sm text-destructive">{cloudError}</p>
       <button onClick={() => window.location.reload()} className="mt-4 h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground">Try again</button>
-      <button onClick={async () => { await signOut(); setSession(null); setShop(null); setDailySummary(null); setDailySummaryDate(''); }} className="ml-3 text-sm underline underline-offset-4">Sign out</button>
+      <button onClick={async () => { await signOut(); setSession(null); setShop(null); setPlatformAdmin(false); setAdminOpen(false); setSubscription(null); setSubscriptionNotifications([]); setDailySummary(null); setDailySummaryDate(''); }} className="ml-3 text-sm underline underline-offset-4">Sign out</button>
     </section>
   );
 
-  if (cloud && session && !shop) return (
+  if (cloud && session && !shop && !platformAdmin) return (
     <section className="mx-auto max-w-md rounded-2xl border border-border bg-card p-6 shadow-sm">
-      <h1 className="text-2xl font-bold">Set up your shop</h1>
-      <p className="mt-2 text-sm text-muted-foreground">Your menu and tickets will be stored under this shop and visible only to its members.</p>
-      {cloudError && <p role="alert" className="mt-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{cloudError}</p>}
-      <form onSubmit={submitShop} className="mt-5 space-y-3">
-        <label className="block text-sm font-medium">Shop name<input required maxLength="120" value={newShopName} onChange={(event) => setNewShopName(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>
-        <button disabled={authBusy} className="h-11 w-full rounded-lg bg-primary px-4 font-semibold text-primary-foreground disabled:opacity-60">{authBusy ? 'Setting up…' : 'Create shop'}</button>
-      </form>
-      <button onClick={async () => { await signOut(); setSession(null); setShop(null); setDailySummary(null); setDailySummaryDate(''); }} className="mt-4 text-sm underline underline-offset-4">Sign out</button>
+      <h1 className="text-xl font-bold">Your shop is not set up yet</h1>
+      <p className="mt-2 text-sm text-muted-foreground">Only the POS administrator can create customer accounts and shops. Contact them to activate your access.</p>
+      <button onClick={async () => { await signOut(); setSession(null); setShop(null); setPlatformAdmin(false); setAdminOpen(false); setSubscription(null); setSubscriptionNotifications([]); }} className="mt-4 text-sm underline underline-offset-4">Sign out</button>
     </section>
+  );
+
+  if (cloud && session && !shop && platformAdmin) return (
+    <div className="space-y-4">
+      <header className="flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wider text-primary">Platform administrator</p><h1 className="text-2xl font-bold">POS owner controls</h1></div><button onClick={async () => { await signOut(); setSession(null); setPlatformAdmin(false); setAdminOpen(false); setSubscription(null); setSubscriptionNotifications([]); }} className="text-sm underline underline-offset-4">Sign out</button></header>
+      <PlatformAdminPanel session={session} onClose={() => setAdminOpen(false)} />
+    </div>
   );
 
   if (cloud && !shop) return <div className="mx-auto max-w-lg rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">Loading shop…</div>;
@@ -450,9 +450,10 @@ export default function Home() {
         <div className="min-w-0">
           <p className="text-sm text-muted-foreground">Good food, clear books.</p>
           <h1 className="mt-1 break-words text-2xl font-bold tracking-tight sm:text-3xl">Counter{cloud && shop ? ` · ${shop.name}` : ''}</h1>
-          <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>{!cloud && <p className="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900">Device-only mode: tickets and menu are saved on this device until the shared shop backend is enabled.</p>}{cloud && <p className="mt-1 break-all text-xs text-emerald-700">Shared shop data · signed in as {session?.user?.email}</p>}{cloud && session && <button onClick={async () => { await signOut(); setSession(null); setShop(null); setDailySummary(null); setDailySummaryDate(''); }} className="mt-2 text-xs underline underline-offset-4">Sign out</button>}
+          <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>{!cloud && <p className="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900">Device-only mode: tickets and menu are saved on this device until the shared shop backend is enabled.</p>}{cloud && <p className="mt-1 break-all text-xs text-emerald-700">Shared shop data · signed in as {session?.user?.email}</p>}{cloud && session && <button onClick={async () => { await signOut(); setSession(null); setShop(null); setPlatformAdmin(false); setAdminOpen(false); setSubscription(null); setSubscriptionNotifications([]); setDailySummary(null); setDailySummaryDate(''); }} className="mt-2 text-xs underline underline-offset-4">Sign out</button>}
         </div>
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap lg:shrink-0">
+          {platformAdmin && <button onClick={() => setAdminOpen((open) => !open)} className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 text-sm font-semibold text-primary hover:bg-primary/10 sm:px-4"><ApperIcon name="ShieldCheck" size={17} />{adminOpen ? 'Close admin' : 'Admin'}</button>}
           <button onClick={() => setPrinterOpen((open) => !open)} className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
             <ApperIcon name="Printer" size={17} />
             {printerOpen ? 'Close printer setup' : 'Printer setup'}
@@ -468,6 +469,22 @@ export default function Home() {
         <div role="status" className="rounded-lg border border-success/30 bg-success/10 px-4 py-3 text-sm">
           {notice}
         </div>
+      )}
+
+      {adminOpen && platformAdmin && <PlatformAdminPanel session={session} onClose={() => setAdminOpen(false)} />}
+
+      {cloud && subscription && (
+        <section className={'flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ' + (subscriptionExpired || subscriptionDaysRemaining <= 7 ? 'border-warning/40 bg-warning/10' : 'border-border bg-card')}>
+          <div className="flex items-start gap-3"><ApperIcon name={subscriptionExpired ? 'CircleAlert' : 'CalendarClock'} size={19} className={'mt-0.5 ' + (subscriptionExpired || subscriptionDaysRemaining <= 7 ? 'text-warning' : 'text-muted-foreground')} /><div><p className="font-semibold">{subscriptionExpired ? 'Subscription expired' : 'Plan: ' + subscription.plan + ' · ' + (subscriptionDaysRemaining === 0 ? 'Ends today' : subscriptionDaysRemaining + ' day' + (subscriptionDaysRemaining === 1 ? '' : 's') + ' remaining')}</p><p className="mt-0.5 text-sm text-muted-foreground">{subscriptionExpired ? 'Ended ' + subscription.ends_at + '. Contact the POS administrator to renew access.' : 'Renewal date: ' + subscription.ends_at}</p></div></div>
+          {subscription.upgrade_url ? <a href={subscription.upgrade_url} target="_blank" rel="noreferrer" className="flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground"><ApperIcon name="ArrowUpRight" size={16} />Upgrade plan</a> : <span className="text-xs text-muted-foreground">For renewal or upgrade, contact your POS administrator.</span>}
+        </section>
+      )}
+
+      {cloud && subscriptionNotifications.length > 0 && (
+        <section className="space-y-2 rounded-xl border border-border bg-card p-4">
+          <div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><ApperIcon name="Bell" size={17} />Subscription reminders</h2><span className="text-xs text-muted-foreground">{subscriptionNotifications.filter((row) => !row.read_at).length} unread</span></div>
+          {subscriptionNotifications.slice(0, 3).map((item) => <div key={item.id} className="flex items-start justify-between gap-3 rounded-lg bg-muted/50 p-3"><div><p className="text-sm font-medium">{item.title}</p><p className="mt-1 text-xs text-muted-foreground">{item.message}</p></div>{!item.read_at && <button onClick={async () => { try { await markSubscriptionNotificationRead(item.id); setSubscriptionNotifications((rows) => rows.map((row) => row.id === item.id ? { ...row, read_at: new Date().toISOString() } : row)); } catch (error) { setNotice(error.message || 'Could not mark reminder read.'); } }} className="shrink-0 text-xs font-semibold underline underline-offset-4">Mark read</button>}</div>)}
+        </section>
       )}
 
       {printerOpen && (
@@ -627,7 +644,7 @@ export default function Home() {
             </div>
           </div>
           <div className="mt-5 flex items-end justify-between"><span className="text-sm text-muted-foreground">Bill total</span><span className="metric-value text-4xl font-bold tabular-nums">{currency.format(total)}</span></div>
-          <button onClick={saveSale} disabled={!cart.length || savingSale} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ApperIcon name="ReceiptText" size={18} />{savingSale ? 'Saving bill…' : cloud && shop ? 'Save bill to shop' : 'Save bill on device'}</button>
+          <button onClick={saveSale} disabled={!cart.length || savingSale || subscriptionExpired} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ApperIcon name="ReceiptText" size={18} />{subscriptionExpired ? 'Renew to create bills' : savingSale ? 'Saving bill…' : cloud && shop ? 'Save bill to shop' : 'Save bill on device'}</button>
         </aside>
       </section>
 

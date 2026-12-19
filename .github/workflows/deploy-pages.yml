@@ -32,6 +32,8 @@ jobs:
         run: npm run build
         env:
           GITHUB_PAGES: 'true'
+          AMPLIFY_BACKEND_URL: ${{ vars.AMPLIFY_BACKEND_URL }}
+          AMPLIFY_BACKEND_PUBLISHABLE_KEY: ${{ vars.AMPLIFY_BACKEND_PUBLISHABLE_KEY }}
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -149,10 +149,12 @@ export async function saveSale(shopId, userId, sale) {
     items: sale.items,
     total: sale.total,
   };
-  return saleFromRow(unwrap(
-    await backend.from('sales').insert(row).select('id, bill_number, created_at, customer, payment_mode, items, total').single(),
+  // The ticket ID is generated before saving; upsert makes offline retries idempotent.
+  unwrap(
+    await backend.from('sales').upsert(row, { onConflict: 'id', ignoreDuplicates: true }),
     'Could not save ticket',
-  ));
+  );
+  return sale;
 }
 
 export function isNetworkFailure(error) {

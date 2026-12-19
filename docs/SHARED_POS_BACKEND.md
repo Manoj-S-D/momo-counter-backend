@@ -16,7 +16,7 @@ The Basic plan currently has a 1 BCU maximum backend capacity, 100 BCU-hours per
 
 ## Provisioning
 
-After reviewing this branch, the existing Amplify app still needs its backend added and the migration deployed to its preview environment before this POS can use shared sign-in/data. That step creates an actual database and authentication service in AWS. Production should wait until access rules have been reviewed in preview.
+After reviewing this branch, the existing Amplify app still needs its backend added and the migration deployed to its preview environment before this POS can use shared sign-in/data. That step creates an actual database and authentication service in AWS. For GitHub Pages, the repository also needs Actions variables named `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` (both are public values; the key is intended for browser use). Production should wait until access rules have been reviewed in preview.
 
 ## Shop owner onboarding
 

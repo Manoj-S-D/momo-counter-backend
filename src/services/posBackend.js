@@ -58,14 +58,26 @@ export async function findMyShop() {
 
 export async function createShop(name, userId) {
   const backend = getPosBackend();
-  const shop = unwrap(
-    await backend.from('shops').insert({ name: name.trim(), owner_user_id: userId }).select('id, name').single(),
-    'Could not create shop',
+  let shop = unwrap(
+    await backend.from('shops').select('id, name').eq('owner_user_id', userId).maybeSingle(),
+    'Could not check for an existing shop',
   );
-  unwrap(
-    await backend.from('shop_memberships').insert({ shop_id: shop.id, user_id: userId, role: 'owner' }),
-    'Shop created, but its owner access could not be added. Please retry.',
+  if (!shop) {
+    shop = unwrap(
+      await backend.from('shops').insert({ name: name.trim(), owner_user_id: userId }).select('id, name').single(),
+      'Could not create shop',
+    );
+  }
+  const existingMembership = unwrap(
+    await backend.from('shop_memberships').select('id').eq('shop_id', shop.id).eq('user_id', userId).maybeSingle(),
+    'Could not check shop access',
   );
+  if (!existingMembership) {
+    unwrap(
+      await backend.from('shop_memberships').insert({ shop_id: shop.id, user_id: userId, role: 'owner' }),
+      'Shop created, but its owner access could not be added. Please retry.',
+    );
+  }
   return { ...shop, role: 'owner' };
 }
 

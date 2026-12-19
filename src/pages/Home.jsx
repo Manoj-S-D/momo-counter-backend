@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createShop as createCloudShop, findMyShop, getPosBackend, getSession, isNetworkFailure, loadShopData, removeMenuItem as removeCloudMenuItem, saveMenuItem as saveCloudMenuItem, saveSale as saveCloudSale, seedMenu, signIn, signOut, signUp } from '@/services/posBackend';
 import ApperIcon from '@/components/ApperIcon';
 
 export const route = { path: '/', layout: 'public', access: 'public' };
@@ -18,6 +19,7 @@ const DEFAULT_MENU = [
 
 const PAYMENT_MODES = ['Cash', 'UPI', 'Swiggy'];
 const salesKey = 'momo-counter-sales-v1';
+const outboxKey = (shopId) => `momo-counter-offline-sales-v1-${shopId}`;
 const menuKey = 'momo-counter-menu-v1';
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 
@@ -52,6 +54,85 @@ export default function Home() {
   const [editingId, setEditingId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
   const [draft, setDraft] = useState({ name: '', category: 'Veg', halfPrice: '', fullPrice: '' });
+  const cloud = getPosBackend();
+  const [session, setSession] = useState(null);
+  const [shop, setShop] = useState(null);
+  const [cloudLoading, setCloudLoading] = useState(Boolean(cloud));
+  const [cloudError, setCloudError] = useState('');
+  const [authMode, setAuthMode] = useState('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [accountName, setAccountName] = useState('');
+  const [newShopName, setNewShopName] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+
+  useEffect(() => {
+    if (!cloud) return;
+    let active = true;
+    getSession().then((value) => {
+      if (active) setSession(value);
+    }).catch((error) => {
+      if (active) setCloudError(error.message || 'Could not check sign-in.');
+    }).finally(() => {
+      if (active) setCloudLoading(false);
+    });
+    return () => { active = false; };
+  }, [cloud]);
+
+  useEffect(() => {
+    if (!cloud || !session) return;
+    let active = true;
+    setCloudLoading(true);
+    setCloudError('');
+    (async () => {
+      const memberShop = await findMyShop();
+      if (!active) return;
+      if (!memberShop) {
+        setShop(null);
+        setSales([]);
+        setMenu([]);
+        return;
+      }
+      const data = await loadShopData(memberShop.id);
+      if (!active) return;
+      if (!data.menu.length) {
+        await seedMenu(memberShop.id, DEFAULT_MENU);
+        data.menu = DEFAULT_MENU;
+      }
+      setShop(memberShop);
+      setMenu(data.menu);
+      setSales(data.sales);
+    })().catch((error) => {
+      if (active) setCloudError(error.message || 'Could not load shop data.');
+    }).finally(() => {
+      if (active) setCloudLoading(false);
+    });
+    return () => { active = false; };
+  }, [cloud, session]);
+
+  useEffect(() => {
+    if (!cloud || !session || !shop) return undefined;
+    const sync = async () => {
+      const key = outboxKey(shop.id);
+      let queued = [];
+      try { queued = JSON.parse(localStorage.getItem(key) || '[]'); } catch { queued = []; }
+      if (!queued.length) return;
+      const remaining = [];
+      for (const bill of queued) {
+        try {
+          await saveCloudSale(shop.id, session.user.id, bill);
+          setSales((current) => current.some((row) => row.id === bill.id) ? current : [bill, ...current]);
+        } catch {
+          remaining.push(bill);
+        }
+      }
+      localStorage.setItem(key, JSON.stringify(remaining));
+      if (!remaining.length && queued.length) setNotice('Offline tickets synced to the shop.');
+    };
+    window.addEventListener('online', sync);
+    if (navigator.onLine) sync();
+    return () => window.removeEventListener('online', sync);
+  }, [cloud, session, shop]);
 
   const categories = ['All', ...new Set(menu.map((item) => item.category))];
   const visibleMenu = menu.filter((item) =>
@@ -95,27 +176,48 @@ export default function Home() {
     localStorage.setItem('momo-counter-printer-width-v1', JSON.stringify(nextWidth));
   };
 
-  const saveSale = () => {
+  const saveSale = async () => {
     if (!cart.length) return;
     const bill = {
       id: crypto.randomUUID(),
-      billNumber: getBillNumber(sales),
+      billNumber: cloud && shop
+        ? `${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+        : getBillNumber(sales),
       createdAt: new Date().toISOString(),
       customer: customer.trim() || 'Walk-in customer',
       paymentMode: mode,
       items: cart.map(({ name, plate, price, qty }) => ({ name, plate, price, qty })),
       total,
     };
-    const next = [bill, ...sales];
-    localStorage.setItem(salesKey, JSON.stringify(next));
-    setSales(next);
+    if (cloud && shop && session) {
+      try {
+        const saved = await saveCloudSale(shop.id, session.user.id, bill);
+        setSales((current) => [saved, ...current.filter((row) => row.id !== saved.id)]);
+        setNotice(`Bill ${saved.billNumber} saved to ${shop.name}.`);
+      } catch (error) {
+        if (!isNetworkFailure(error)) {
+          setNotice(`Ticket not saved: ${error.message || 'Please try again.'}`);
+          return;
+        }
+        const key = outboxKey(shop.id);
+        let queued = [];
+        try { queued = JSON.parse(localStorage.getItem(key) || '[]'); } catch { queued = []; }
+        localStorage.setItem(key, JSON.stringify([...queued.filter((row) => row.id !== bill.id), bill]));
+        setSales((current) => [bill, ...current]);
+        setNotice(`Bill ${bill.billNumber} saved offline. It will sync when the connection returns.`);
+      }
+    } else {
+      const next = [bill, ...sales];
+      localStorage.setItem(salesKey, JSON.stringify(next));
+      setSales(next);
+      setNotice(`Bill ${bill.billNumber} saved on this device.`);
+    }
     setCart([]);
     setCustomer('');
-    setNotice(`Bill ${bill.billNumber} saved on this device.`);
     window.setTimeout(() => setNotice(''), 3500);
   };
 
-  const saveMenuItem = (event) => {
+  const saveMenuItem = async (event) => {
     event.preventDefault();
     const item = {
       id: editingId || crypto.randomUUID(),
@@ -125,13 +227,18 @@ export default function Home() {
       fullPrice: Number(draft.fullPrice),
       icon: draft.category === 'Chicken' ? 'Drumstick' : draft.category === 'Special' ? 'Flame' : draft.category === 'Sides' ? 'Soup' : 'Leaf',
     };
-    const next = editingId ? menu.map((entry) => entry.id === editingId ? item : entry) : [...menu, item];
-    setMenu(next);
-    localStorage.setItem(menuKey, JSON.stringify(next));
-    setDraft({ name: '', category: 'Veg', halfPrice: '', fullPrice: '' });
-    setEditingId(null);
-    setNotice(`${item.name} saved to menu.`);
-    window.setTimeout(() => setNotice(''), 3000);
+    try {
+      const savedItem = cloud && shop ? await saveCloudMenuItem(shop.id, item) : item;
+      const next = editingId ? menu.map((entry) => entry.id === editingId ? savedItem : entry) : [...menu, savedItem];
+      setMenu(next);
+      if (!cloud) localStorage.setItem(menuKey, JSON.stringify(next));
+      setDraft({ name: '', category: 'Veg', halfPrice: '', fullPrice: '' });
+      setEditingId(null);
+      setNotice(`${item.name} saved to ${cloud && shop ? shop.name : 'this device'}'s menu.`);
+      window.setTimeout(() => setNotice(''), 3000);
+    } catch (error) {
+      setNotice(`Menu not saved: ${error.message || 'Please try again.'}`);
+    }
   };
 
   const startEdit = (item) => {
@@ -139,13 +246,18 @@ export default function Home() {
     setDraft({ name: item.name, category: item.category, halfPrice: item.halfPrice, fullPrice: item.fullPrice });
   };
 
-  const removeMenuItem = (item) => {
-    const next = menu.filter((entry) => entry.id !== item.id);
-    setMenu(next);
-    localStorage.setItem(menuKey, JSON.stringify(next));
-    setRemovingId(null);
-    setNotice(`${item.name} removed from menu.`);
-    window.setTimeout(() => setNotice(''), 3000);
+  const removeMenuItem = async (item) => {
+    try {
+      if (cloud && shop) await removeCloudMenuItem(shop.id, item.id);
+      const next = menu.filter((entry) => entry.id !== item.id);
+      setMenu(next);
+      if (!cloud) localStorage.setItem(menuKey, JSON.stringify(next));
+      setRemovingId(null);
+      setNotice(`${item.name} removed from the menu.`);
+      window.setTimeout(() => setNotice(''), 3000);
+    } catch (error) {
+      setNotice(`Menu item not removed: ${error.message || 'Please try again.'}`);
+    }
   };
 
   const printBill = (sale) => {
@@ -174,13 +286,84 @@ export default function Home() {
 
   const latest = todaySales[0];
 
+  const submitAuth = async (event) => {
+    event.preventDefault();
+    setAuthBusy(true);
+    setCloudError('');
+    try {
+      if (authMode === 'signup') await signUp(email.trim(), password, accountName.trim());
+      else await signIn(email.trim(), password);
+      const activeSession = await getSession();
+      if (!activeSession) {
+        setAuthMode('signin');
+        setCloudError('Check your email if verification is required, then sign in.');
+      } else {
+        setSession(activeSession);
+      }
+    } catch (error) {
+      setCloudError(error.message || 'Sign-in failed. Check the details and try again.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const submitShop = async (event) => {
+    event.preventDefault();
+    if (!session?.user?.id) return;
+    setAuthBusy(true);
+    setCloudError('');
+    try {
+      const created = await createCloudShop(newShopName, session.user.id);
+      await seedMenu(created.id, DEFAULT_MENU);
+      setShop(created);
+      setMenu(DEFAULT_MENU);
+      setSales([]);
+    } catch (error) {
+      setCloudError(error.message || 'Could not create the shop. Please retry.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  if (cloud && cloudLoading) return <div className="mx-auto max-w-lg rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">Connecting to your shop…</div>;
+
+  if (cloud && !session) return (
+    <section className="mx-auto max-w-md rounded-2xl border border-border bg-card p-6 shadow-sm">
+      <h1 className="text-2xl font-bold">{authMode === 'signup' ? 'Create your shop account' : 'Sign in to Momo Counter'}</h1>
+      <p className="mt-2 text-sm text-muted-foreground">Your tickets and menu are private to your shop account.</p>
+      {cloudError && <p role="alert" className="mt-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{cloudError}</p>}
+      <form onSubmit={submitAuth} className="mt-5 space-y-3">
+        {authMode === 'signup' && <label className="block text-sm font-medium">Your name<input required value={accountName} onChange={(event) => setAccountName(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>}
+        <label className="block text-sm font-medium">Email<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>
+        <label className="block text-sm font-medium">Password<input required minLength="8" type="password" autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>
+        <button disabled={authBusy} className="h-11 w-full rounded-lg bg-primary px-4 font-semibold text-primary-foreground disabled:opacity-60">{authBusy ? 'Please wait…' : authMode === 'signup' ? 'Create account' : 'Sign in'}</button>
+      </form>
+      <button onClick={() => { setAuthMode(authMode === 'signup' ? 'signin' : 'signup'); setCloudError(''); }} className="mt-4 text-sm font-medium underline underline-offset-4">{authMode === 'signup' ? 'Already have an account? Sign in' : 'New shop? Create an account'}</button>
+    </section>
+  );
+
+  if (cloud && session && !shop) return (
+    <section className="mx-auto max-w-md rounded-2xl border border-border bg-card p-6 shadow-sm">
+      <h1 className="text-2xl font-bold">Set up your shop</h1>
+      <p className="mt-2 text-sm text-muted-foreground">Your menu and tickets will be stored under this shop and visible only to its members.</p>
+      {cloudError && <p role="alert" className="mt-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{cloudError}</p>}
+      <form onSubmit={submitShop} className="mt-5 space-y-3">
+        <label className="block text-sm font-medium">Shop name<input required maxLength="120" value={newShopName} onChange={(event) => setNewShopName(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>
+        <button disabled={authBusy} className="h-11 w-full rounded-lg bg-primary px-4 font-semibold text-primary-foreground disabled:opacity-60">{authBusy ? 'Setting up…' : 'Create shop'}</button>
+      </form>
+      <button onClick={async () => { await signOut(); setSession(null); }} className="mt-4 text-sm underline underline-offset-4">Sign out</button>
+    </section>
+  );
+
+  if (cloud && !shop) return <div className="mx-auto max-w-lg rounded-2xl border border-border bg-card p-6 text-sm text-muted-foreground">Loading shop…</div>;
+
   return (
     <div className="space-y-6">
       <section className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <p className="text-sm text-muted-foreground">Good food, clear books.</p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight">Counter</h1>
-          <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>
+          <h1 className="mt-1 text-3xl font-bold tracking-tight">Counter{cloud && shop ? ` · ${shop.name}` : ''}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>{cloud && <p className="mt-1 text-xs text-emerald-700">Shared shop data · signed in as {session?.user?.email}</p>}{cloud && session && <button onClick={async () => { await signOut(); setSession(null); setShop(null); }} className="mt-2 text-xs underline underline-offset-4">Sign out</button>}
         </div>
         <div className="flex flex-wrap gap-2 self-start">
           <button onClick={() => setPrinterOpen((open) => !open)} className="flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -243,7 +426,7 @@ export default function Home() {
             <div className="grid h-10 w-10 place-items-center rounded-xl bg-secondary text-secondary-foreground"><ApperIcon name="Utensils" size={19} /></div>
             <div>
               <h2 className="text-xl font-bold">Menu setup</h2>
-              <p className="text-sm text-muted-foreground">Add dishes, update prices, or remove items. Changes are saved on this device.</p>
+              <p className="text-sm text-muted-foreground">Add dishes, update prices, or remove items. {cloud && shop ? `Changes are shared with ${shop.name}.` : 'Changes are saved on this device.'}</p>
             </div>
           </div>
           <form onSubmit={saveMenuItem} className="grid gap-3 rounded-xl bg-muted/50 p-4 md:grid-cols-[2fr_1fr_1fr_1fr_auto] md:items-end">

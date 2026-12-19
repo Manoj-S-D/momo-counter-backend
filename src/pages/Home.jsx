@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createShop as createCloudShop, findMyShop, getPosBackend, getSession, isNetworkFailure, loadShopData, removeMenuItem as removeCloudMenuItem, saveMenuItem as saveCloudMenuItem, saveSale as saveCloudSale, seedMenu, signIn, signOut, signUp } from '@/services/posBackend';
 import ApperIcon from '@/components/ApperIcon';
+import { addSaleToDailySummary, emptyDailySummary, getBusinessDate, PAYMENT_MODES } from '@/utils/posMetrics';
 
 export const route = { path: '/', layout: 'public', access: 'public' };
 export const nav = { label: 'Counter', icon: 'ShoppingBasket', order: 1 };
@@ -17,10 +18,10 @@ const DEFAULT_MENU = [
   { id: 'cold-drink', name: 'Cold Drink', category: 'Sides', halfPrice: 20, fullPrice: 30, icon: 'CupSoda' },
 ];
 
-const PAYMENT_MODES = ['Cash', 'UPI', 'Swiggy'];
 const salesKey = 'momo-counter-sales-v1';
 const outboxKey = (shopId) => `momo-counter-offline-sales-v1-${shopId}`;
 const menuKey = 'momo-counter-menu-v1';
+const cloudCacheKey = (userId) => `momo-counter-cloud-cache-v1-${userId}`;
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 
 function loadLocal(key, fallback) {
@@ -32,14 +33,34 @@ function loadLocal(key, fallback) {
   }
 }
 
+function loadCloudCache(userId) {
+  return loadLocal(cloudCacheKey(userId), null);
+}
+
+function saveCloudCache(userId, data) {
+  try {
+    const previous = loadCloudCache(userId) || {};
+    localStorage.setItem(cloudCacheKey(userId), JSON.stringify({ ...previous, ...data }));
+  } catch { /* Keep the shared backend as the source of truth when local storage is unavailable. */ }
+}
+
 function getBillNumber(sales) {
-  const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+  const day = getBusinessDate().replaceAll('-', '');
   const count = sales.filter((sale) => sale.billNumber?.startsWith(day)).length + 1;
   return `${day}-${String(count).padStart(3, '0')}`;
 }
 
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]);
+}
+
 export default function Home() {
   const [sales, setSales] = useState(() => loadLocal(salesKey, []));
+  const [dailySummary, setDailySummary] = useState(null);
+  const [dailySummaryDate, setDailySummaryDate] = useState('');
+  const [businessDate, setBusinessDate] = useState(() => getBusinessDate());
   const [menu, setMenu] = useState(() => loadLocal(menuKey, DEFAULT_MENU));
   const [cart, setCart] = useState([]);
   const [mode, setMode] = useState('Cash');
@@ -65,6 +86,13 @@ export default function Home() {
   const [accountName, setAccountName] = useState('');
   const [newShopName, setNewShopName] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+  const [savingSale, setSavingSale] = useState(false);
+
+  useEffect(() => {
+    const refreshBusinessDate = () => setBusinessDate(getBusinessDate());
+    const timer = window.setInterval(refreshBusinessDate, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!cloud) return;
@@ -90,28 +118,46 @@ export default function Home() {
       if (!memberShop) {
         setShop(null);
         setSales([]);
+        setDailySummary(null);
+        setDailySummaryDate('');
         setMenu([]);
         return;
       }
-      const data = await loadShopData(memberShop.id);
       let pending = [];
       try { pending = JSON.parse(localStorage.getItem(outboxKey(memberShop.id)) || '[]'); } catch { pending = []; }
-      data.sales = [...pending.filter((bill) => !data.sales.some((saved) => saved.id === bill.id)), ...data.sales];
+      const data = await loadShopData(memberShop.id, pending);
       if (!active) return;
       if (!data.menu.length) {
-        await seedMenu(memberShop.id, DEFAULT_MENU);
-        data.menu = DEFAULT_MENU;
+        data.menu = await seedMenu(memberShop.id, DEFAULT_MENU);
       }
       setShop(memberShop);
       setMenu(data.menu);
       setSales(data.sales);
+      setDailySummary(data.dailySummary);
+      setDailySummaryDate(data.businessDate);
+      saveCloudCache(session.user.id, { shop: memberShop, menu: data.menu, sales: data.sales, dailySummary: data.dailySummary, businessDate: data.businessDate });
     })().catch((error) => {
-      if (active) setCloudError(error.message || 'Could not load shop data.');
+      if (!active) return;
+      const cached = isNetworkFailure(error) ? loadCloudCache(session.user.id) : null;
+      if (cached?.shop) {
+        let pending = [];
+        try { pending = JSON.parse(localStorage.getItem(outboxKey(cached.shop.id)) || '[]'); } catch { pending = []; }
+        const mergedSales = new Map();
+        [...(cached.sales || []), ...pending.filter((bill) => getBusinessDate(bill.createdAt) === businessDate)].forEach((bill) => mergedSales.set(bill.id, bill));
+        setShop(cached.shop);
+        setMenu(cached.menu || []);
+        setSales([...mergedSales.values()].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 8));
+        setDailySummary(cached.businessDate === businessDate ? cached.dailySummary || emptyDailySummary() : emptyDailySummary());
+        setDailySummaryDate(businessDate);
+        setNotice('Offline mode: bills are saved on this device and will sync when the connection returns.');
+        return;
+      }
+      setCloudError(error.message || 'Could not load shop data.');
     }).finally(() => {
       if (active) setCloudLoading(false);
     });
     return () => { active = false; };
-  }, [cloud, session]);
+  }, [cloud, session, businessDate]);
 
   useEffect(() => {
     if (!cloud || !session || !shop) return undefined;
@@ -143,13 +189,17 @@ export default function Home() {
     item.name.toLowerCase().includes(search.toLowerCase())
   );
   const total = cart.reduce((sum, row) => sum + row.price * row.qty, 0);
-  const todayKey = new Date().toISOString().slice(0, 10);
-  const todaySales = sales.filter((sale) => sale.createdAt.slice(0, 10) === todayKey);
+  const todayKey = businessDate;
+  const todaySales = sales.filter((sale) => getBusinessDate(sale.createdAt) === todayKey);
+  const activeDailySummary = dailySummaryDate === businessDate ? dailySummary : null;
   const paymentTotals = PAYMENT_MODES.map((payment) => ({
     payment,
-    amount: todaySales.filter((sale) => sale.paymentMode === payment).reduce((sum, sale) => sum + sale.total, 0),
-    count: todaySales.filter((sale) => sale.paymentMode === payment).length,
+    amount: activeDailySummary?.[payment]?.amount ?? todaySales.filter((sale) => sale.paymentMode === payment).reduce((sum, sale) => sum + sale.total, 0),
+    count: activeDailySummary?.[payment]?.count ?? todaySales.filter((sale) => sale.paymentMode === payment).length,
   }));
+  const todayBillCount = activeDailySummary
+    ? PAYMENT_MODES.reduce((sum, payment) => sum + activeDailySummary[payment].count, 0)
+    : todaySales.length;
 
   const addItem = (item, plate) => {
     const price = plate === 'Half' ? item.halfPrice : item.fullPrice;
@@ -180,44 +230,61 @@ export default function Home() {
   };
 
   const saveSale = async () => {
-    if (!cart.length) return;
-    const bill = {
-      id: crypto.randomUUID(),
-      billNumber: cloud && shop
-        ? `${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
-        : getBillNumber(sales),
-      createdAt: new Date().toISOString(),
-      customer: customer.trim() || 'Walk-in customer',
-      paymentMode: mode,
-      items: cart.map(({ name, plate, price, qty }) => ({ name, plate, price, qty })),
-      total,
-    };
-    if (cloud && shop && session) {
-      try {
-        const saved = await saveCloudSale(shop.id, session.user.id, bill);
-        setSales((current) => [saved, ...current.filter((row) => row.id !== saved.id)]);
-        setNotice(`Bill ${saved.billNumber} saved to ${shop.name}.`);
-      } catch (error) {
-        if (!isNetworkFailure(error)) {
-          setNotice(`Ticket not saved: ${error.message || 'Please try again.'}`);
-          return;
+    if (!cart.length || savingSale) return;
+    setSavingSale(true);
+    try {
+      const bill = {
+        id: crypto.randomUUID(),
+        billNumber: cloud && shop
+          ? `${getBusinessDate().replaceAll('-', '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+          : getBillNumber(sales),
+        createdAt: new Date().toISOString(),
+        customer: customer.trim() || 'Walk-in customer',
+        paymentMode: mode,
+        items: cart.map(({ name, plate, price, qty }) => ({ name, plate, price, qty })),
+        total,
+      };
+      if (cloud && shop && session) {
+        try {
+          const saved = await saveCloudSale(shop.id, session.user.id, bill);
+          const nextSales = [saved, ...sales.filter((row) => row.id !== saved.id)].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 8);
+          const nextSummary = addSaleToDailySummary(dailySummaryDate === businessDate ? dailySummary || emptyDailySummary() : emptyDailySummary(), saved);
+          setSales(nextSales);
+          setDailySummary(nextSummary);
+          setDailySummaryDate(businessDate);
+          saveCloudCache(session.user.id, { shop, menu, sales: nextSales, dailySummary: nextSummary, businessDate });
+          setNotice(`Bill ${saved.billNumber} saved to ${shop.name}.`);
+        } catch (error) {
+          if (!isNetworkFailure(error)) {
+            setNotice(`Ticket not saved: ${error.message || 'Please try again.'}`);
+            return;
+          }
+          const key = outboxKey(shop.id);
+          let queued = [];
+          try { queued = JSON.parse(localStorage.getItem(key) || '[]'); } catch { queued = []; }
+          localStorage.setItem(key, JSON.stringify([...queued.filter((row) => row.id !== bill.id), bill]));
+          const nextSales = [bill, ...sales.filter((row) => row.id !== bill.id)].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 8);
+          const nextSummary = addSaleToDailySummary(dailySummaryDate === businessDate ? dailySummary || emptyDailySummary() : emptyDailySummary(), bill);
+          setSales(nextSales);
+          setDailySummary(nextSummary);
+          setDailySummaryDate(businessDate);
+          saveCloudCache(session.user.id, { shop, menu, sales: nextSales, dailySummary: nextSummary, businessDate });
+          setNotice(`Bill ${bill.billNumber} saved offline. It will sync when the connection returns.`);
         }
-        const key = outboxKey(shop.id);
-        let queued = [];
-        try { queued = JSON.parse(localStorage.getItem(key) || '[]'); } catch { queued = []; }
-        localStorage.setItem(key, JSON.stringify([...queued.filter((row) => row.id !== bill.id), bill]));
-        setSales((current) => [bill, ...current]);
-        setNotice(`Bill ${bill.billNumber} saved offline. It will sync when the connection returns.`);
+      } else {
+        const next = [bill, ...sales];
+        localStorage.setItem(salesKey, JSON.stringify(next));
+        setSales(next);
+        setNotice(`Bill ${bill.billNumber} saved on this device.`);
       }
-    } else {
-      const next = [bill, ...sales];
-      localStorage.setItem(salesKey, JSON.stringify(next));
-      setSales(next);
-      setNotice(`Bill ${bill.billNumber} saved on this device.`);
+      setCart([]);
+      setCustomer('');
+      window.setTimeout(() => setNotice(''), 3500);
+    } catch (error) {
+      setNotice(`Bill not saved: ${error.message || 'Please try again.'}`);
+    } finally {
+      setSavingSale(false);
     }
-    setCart([]);
-    setCustomer('');
-    window.setTimeout(() => setNotice(''), 3500);
   };
 
   const saveMenuItem = async (event) => {
@@ -234,6 +301,7 @@ export default function Home() {
       const savedItem = cloud && shop ? await saveCloudMenuItem(shop.id, item) : item;
       const next = editingId ? menu.map((entry) => entry.id === editingId ? savedItem : entry) : [...menu, savedItem];
       setMenu(next);
+      if (cloud && shop && session) saveCloudCache(session.user.id, { shop, menu: next });
       if (!cloud) localStorage.setItem(menuKey, JSON.stringify(next));
       setDraft({ name: '', category: 'Veg', halfPrice: '', fullPrice: '' });
       setEditingId(null);
@@ -254,6 +322,7 @@ export default function Home() {
       if (cloud && shop) await removeCloudMenuItem(shop.id, item.id);
       const next = menu.filter((entry) => entry.id !== item.id);
       setMenu(next);
+      if (cloud && shop && session) saveCloudCache(session.user.id, { shop, menu: next });
       if (!cloud) localStorage.setItem(menuKey, JSON.stringify(next));
       setRemovingId(null);
       setNotice(`${item.name} removed from the menu.`);
@@ -265,14 +334,15 @@ export default function Home() {
 
   const printBill = (sale) => {
     const rows = sale.items.map((item) =>
-      `<tr><td>${item.name} — ${item.plate} × ${item.qty}</td><td style="text-align:right">₹${item.price * item.qty}</td></tr>`
+      `<tr><td>${escapeHtml(item.name)} — ${escapeHtml(item.plate)} × ${escapeHtml(item.qty)}</td><td style="text-align:right">₹${escapeHtml(item.price * item.qty)}</td></tr>`
     ).join('');
     const receipt = window.open('', '_blank', 'width=420,height=640');
     if (!receipt) {
       window.print();
       return;
     }
-    receipt.document.write(`<!doctype html><html><head><title>Bill ${sale.billNumber}</title><style>@page{size:${paperWidth}mm auto;margin:2mm}body{font:14px Arial,sans-serif;width:${paperWidth - 4}mm;max-width:100%;margin:4mm auto;color:#222}h1{text-align:center;font-size:21px;margin-bottom:4px}.muted{text-align:center;color:#666;font-size:12px}hr{border:0;border-top:1px dashed #aaa;margin:16px 0}table{width:100%;border-collapse:collapse}td{padding:6px 0}.total{font-size:18px;font-weight:bold}.foot{text-align:center;font-size:12px;margin-top:22px}</style></head><body><h1>Momo Counter</h1><p class="muted">Customer Bill</p><hr/><p>Bill: ${sale.billNumber}<br/>Date: ${new Date(sale.createdAt).toLocaleString('en-IN')}<br/>Customer: ${sale.customer}<br/>Paid via: ${sale.paymentMode}</p><hr/><table>${rows}<tr><td class="total">Total</td><td class="total" style="text-align:right">₹${sale.total}</td></tr></table><hr/><p class="foot">Thank you! Visit again.</p></body></html>`);
+    const width = [58, 80].includes(Number(paperWidth)) ? Number(paperWidth) : 58;
+    receipt.document.write(`<!doctype html><html><head><title>Bill ${escapeHtml(sale.billNumber)}</title><style>@page{size:${width}mm auto;margin:2mm}body{font:14px Arial,sans-serif;width:${width - 4}mm;max-width:100%;margin:4mm auto;color:#222}h1{text-align:center;font-size:21px;margin-bottom:4px}.muted{text-align:center;color:#666;font-size:12px}hr{border:0;border-top:1px dashed #aaa;margin:16px 0}table{width:100%;border-collapse:collapse}td{padding:6px 0}.total{font-size:18px;font-weight:bold}.foot{text-align:center;font-size:12px;margin-top:22px}</style></head><body><h1>Momo Counter</h1><p class="muted">Customer Bill</p><hr/><p>Bill: ${escapeHtml(sale.billNumber)}<br/>Date: ${escapeHtml(new Date(sale.createdAt).toLocaleString('en-IN'))}<br/>Customer: ${escapeHtml(sale.customer)}<br/>Paid via: ${escapeHtml(sale.paymentMode)}</p><hr/><table>${rows}<tr><td class="total">Total</td><td class="total" style="text-align:right">₹${escapeHtml(sale.total)}</td></tr></table><hr/><p class="foot">Thank you! Visit again.</p></body></html>`);
     receipt.document.close();
     receipt.focus();
     receipt.print();
@@ -318,10 +388,14 @@ export default function Home() {
     setCloudError('');
     try {
       const created = await createCloudShop(newShopName, session.user.id);
-      await seedMenu(created.id, DEFAULT_MENU);
+      const starterMenu = await seedMenu(created.id, DEFAULT_MENU);
+      const starterSummary = emptyDailySummary();
       setShop(created);
-      setMenu(DEFAULT_MENU);
+      setMenu(starterMenu);
       setSales([]);
+      setDailySummary(starterSummary);
+      setDailySummaryDate(businessDate);
+      saveCloudCache(session.user.id, { shop: created, menu: starterMenu, sales: [], dailySummary: starterSummary, businessDate });
     } catch (error) {
       setCloudError(error.message || 'Could not create the shop. Please retry.');
     } finally {
@@ -351,7 +425,7 @@ export default function Home() {
       <h1 className="text-xl font-bold">Could not open your shop</h1>
       <p role="alert" className="mt-3 text-sm text-destructive">{cloudError}</p>
       <button onClick={() => window.location.reload()} className="mt-4 h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground">Try again</button>
-      <button onClick={async () => { await signOut(); setSession(null); setShop(null); }} className="ml-3 text-sm underline underline-offset-4">Sign out</button>
+      <button onClick={async () => { await signOut(); setSession(null); setShop(null); setDailySummary(null); setDailySummaryDate(''); }} className="ml-3 text-sm underline underline-offset-4">Sign out</button>
     </section>
   );
 
@@ -364,7 +438,7 @@ export default function Home() {
         <label className="block text-sm font-medium">Shop name<input required maxLength="120" value={newShopName} onChange={(event) => setNewShopName(event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>
         <button disabled={authBusy} className="h-11 w-full rounded-lg bg-primary px-4 font-semibold text-primary-foreground disabled:opacity-60">{authBusy ? 'Setting up…' : 'Create shop'}</button>
       </form>
-      <button onClick={async () => { await signOut(); setSession(null); }} className="mt-4 text-sm underline underline-offset-4">Sign out</button>
+      <button onClick={async () => { await signOut(); setSession(null); setShop(null); setDailySummary(null); setDailySummaryDate(''); }} className="mt-4 text-sm underline underline-offset-4">Sign out</button>
     </section>
   );
 
@@ -376,7 +450,7 @@ export default function Home() {
         <div>
           <p className="text-sm text-muted-foreground">Good food, clear books.</p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight">Counter{cloud && shop ? ` · ${shop.name}` : ''}</h1>
-          <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>{!cloud && <p className="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900">Device-only mode: tickets and menu are saved on this device until the shared shop backend is enabled.</p>}{cloud && <p className="mt-1 text-xs text-emerald-700">Shared shop data · signed in as {session?.user?.email}</p>}{cloud && session && <button onClick={async () => { await signOut(); setSession(null); setShop(null); }} className="mt-2 text-xs underline underline-offset-4">Sign out</button>}
+          <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>{!cloud && <p className="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900">Device-only mode: tickets and menu are saved on this device until the shared shop backend is enabled.</p>}{cloud && <p className="mt-1 text-xs text-emerald-700">Shared shop data · signed in as {session?.user?.email}</p>}{cloud && session && <button onClick={async () => { await signOut(); setSession(null); setShop(null); setDailySummary(null); setDailySummaryDate(''); }} className="mt-2 text-xs underline underline-offset-4">Sign out</button>}
         </div>
         <div className="flex flex-wrap gap-2 self-start">
           <button onClick={() => setPrinterOpen((open) => !open)} className="flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -553,26 +627,26 @@ export default function Home() {
             </div>
           </div>
           <div className="mt-5 flex items-end justify-between"><span className="text-sm text-muted-foreground">Bill total</span><span className="metric-value text-4xl font-bold tabular-nums">{currency.format(total)}</span></div>
-          <button onClick={saveSale} disabled={!cart.length} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ApperIcon name="ReceiptText" size={18} />Save bill on device</button>
+          <button onClick={saveSale} disabled={!cart.length || savingSale} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ApperIcon name="ReceiptText" size={18} />{savingSale ? 'Saving bill…' : cloud && shop ? 'Save bill to shop' : 'Save bill on device'}</button>
         </aside>
       </section>
 
       <section className="space-y-3">
-        <div className="flex items-end justify-between"><div><p className="text-sm text-muted-foreground">Today at a glance</p><h2 className="text-xl font-bold">Sales by payment mode</h2></div><span className="text-sm text-muted-foreground">{todaySales.length} bills</span></div>
+        <div className="flex items-end justify-between"><div><p className="text-sm text-muted-foreground">Today at a glance · India time</p><h2 className="text-xl font-bold">Sales by payment mode</h2></div><span className="text-sm text-muted-foreground">{todayBillCount} bills</span></div>
         <div className="grid gap-3 md:grid-cols-3">
           {paymentTotals.map(({ payment, amount, count }) => <div key={payment} className="flex items-end justify-between rounded-xl border border-border bg-card px-4 py-4"><div><p className="text-sm font-medium">{payment}</p><p className="mt-1 text-xs text-muted-foreground">{count} bills</p></div><p className="metric-value text-2xl font-bold tabular-nums">{currency.format(amount)}</p></div>)}
         </div>
       </section>
 
       <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <div className="flex items-center justify-between border-b border-border px-4 py-4"><div><p className="text-xs uppercase tracking-wider text-muted-foreground">Saved to this device</p><h2 className="font-semibold">Recent bills</h2></div><span className="text-xs text-muted-foreground">Newest first</span></div>
+        <div className="flex items-center justify-between border-b border-border px-4 py-4"><div><p className="text-xs uppercase tracking-wider text-muted-foreground">{cloud && shop ? `Saved to ${shop.name}` : 'Saved to this device'}</p><h2 className="font-semibold">Recent bills</h2></div><span className="text-xs text-muted-foreground">Newest first</span></div>
         {!todaySales.length ? <div className="px-4 py-10 text-center"><ApperIcon name="Receipt" size={28} className="mx-auto text-muted-foreground" /><p className="mt-3 font-medium">No bills yet today</p><p className="mt-1 text-sm text-muted-foreground">Saved bills will appear here and update the payment totals.</p></div> : (
           <div className="divide-y divide-border">
             {todaySales.slice(0, 8).map((sale) => <div key={sale.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div><p className="font-mono text-sm font-semibold">{sale.billNumber}</p><p className="mt-1 text-xs text-muted-foreground">{new Date(sale.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {sale.customer} · {sale.paymentMode}</p><p className="mt-1 text-xs text-muted-foreground">{sale.items.map((item) => `${item.name} ${item.plate || ''} × ${item.qty}`).join(' · ')}</p></div><div className="flex items-center gap-4"><span className="font-semibold tabular-nums">{currency.format(sale.total)}</span><button onClick={() => printBill(sale)} aria-label={`Print bill ${sale.billNumber}`} className="grid h-10 w-10 place-items-center rounded-lg border border-border hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ApperIcon name="Printer" size={17} /></button></div></div>)}
           </div>
         )}
       </section>
-      <p className="text-xs leading-relaxed text-muted-foreground">Offline note: menu changes and bills are saved in this browser on this device. Clearing browser data removes locally saved changes and bills.</p>
+      <p className="text-xs leading-relaxed text-muted-foreground">{cloud && shop ? 'Shop menu and sales sync across signed-in devices. Bills saved while offline stay on this device and sync when the connection returns.' : 'Device-only mode stores menu changes and bills in this browser. Clearing browser data removes them.'}</p>
     </div>
   );
 }

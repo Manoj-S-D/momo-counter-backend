@@ -1,4 +1,5 @@
 import { createClient } from '@aws-amplifygen3/backend-client-js';
+import { addSaleToDailySummary, getBusinessDateRange, emptyDailySummary, dailySummaryFromRows, getBusinessDate } from '@/utils/posMetrics';
 
 let client;
 
@@ -100,22 +101,47 @@ const saleFromRow = (row) => ({
   total: Number(row.total),
 });
 
-export async function loadShopData(shopId) {
+export async function loadShopData(shopId, pendingBills = []) {
   const backend = getPosBackend();
-  const [menuResult, salesResult] = await Promise.all([
+  const { date, start, end } = getBusinessDateRange();
+  const pendingIds = pendingBills.map((bill) => bill.id).filter(Boolean);
+  const persistedPendingIds = new Set();
+  for (let offset = 0; offset < pendingIds.length; offset += 100) {
+    const ids = pendingIds.slice(offset, offset + 100);
+    const saved = unwrap(
+      await backend.from('sales').select('id').eq('shop_id', shopId).in('id', ids),
+      'Could not check queued tickets',
+    ) || [];
+    saved.forEach((row) => persistedPendingIds.add(row.id));
+  }
+
+  const [menuResult, salesResult, summaryResult] = await Promise.all([
     backend.from('menu_items').select('id, name, category, half_price, full_price, icon').eq('shop_id', shopId).order('name'),
-    backend.from('sales').select('id, bill_number, created_at, customer, payment_mode, items, total').eq('shop_id', shopId).order('created_at', { ascending: false }).limit(1000),
+    backend.from('sales').select('id, bill_number, created_at, customer, payment_mode, items, total').eq('shop_id', shopId).gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }).limit(8),
+    backend.from('sales_daily_summary').select('payment_mode, bill_count, total').eq('shop_id', shopId).eq('business_date', date),
   ]);
+  const recentSales = (unwrap(salesResult, 'Could not load recent sales') || []).map(saleFromRow);
+  const pendingToday = pendingBills
+    .filter((bill) => !persistedPendingIds.has(bill.id) && getBusinessDate(bill.createdAt) === date)
+    .map((bill) => ({ ...bill }));
+  const sales = [...recentSales, ...pendingToday]
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+    .slice(0, 8);
+  let dailySummary = dailySummaryFromRows(unwrap(summaryResult, 'Could not load today\'s sales totals') || []);
+  for (const bill of pendingToday) dailySummary = addSaleToDailySummary(dailySummary, bill);
   return {
     menu: unwrap(menuResult, 'Could not load menu').map(menuFromRow),
-    sales: unwrap(salesResult, 'Could not load sales').map(saleFromRow),
+    sales,
+    dailySummary: dailySummary || emptyDailySummary(),
+    businessDate: date,
   };
 }
 
 export async function seedMenu(shopId, menu) {
   const backend = getPosBackend();
   const rows = menu.map((item) => ({
-    id: item.id,
+    // The primary key is global, so seed IDs must be unique across different shops.
+    id: `${shopId}:${item.id}`,
     shop_id: shopId,
     name: item.name,
     category: item.category,
@@ -123,7 +149,8 @@ export async function seedMenu(shopId, menu) {
     full_price: item.fullPrice,
     icon: item.icon,
   }));
-  unwrap(await backend.from('menu_items').insert(rows), 'Could not add starter menu');
+  unwrap(await backend.from('menu_items').upsert(rows, { onConflict: 'id', ignoreDuplicates: true }), 'Could not add starter menu');
+  return rows.map(menuFromRow);
 }
 
 export async function saveMenuItem(shopId, item) {

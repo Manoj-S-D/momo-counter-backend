@@ -1,0 +1,23 @@
+{
+  "name": "momo-counter-backend",
+  "deploy": {
+    "install": "npm install",
+    "build": "npm run build",
+    "output_directory": "dist"
+  },
+  "spa_fallback": "/index.html",
+  "backend": {
+    "auth": {
+      "appName": "Momo Counter",
+      "emailAndPassword": {
+        "enabled": true
+      },
+      "trustedOrigins": [
+        "https://manoj-s-d.github.io"
+      ]
+    },
+    "database": {
+      "maxBackendCapacityUnits": 1
+    }
+  }
+}

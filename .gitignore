@@ -76,3 +76,6 @@ logs
 *.pid
 *.seed
 *.pid.lock
+# AWS Amplify local-only state and credentials
+amplify.local.json
+.secrets/

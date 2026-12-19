@@ -1,23 +1,25 @@
 # Shared shop data
 
-This repository is being prepared for AWS Amplify Gen 3 managed PostgreSQL.
+Momo Counter uses AWS Amplify Gen 3 managed PostgreSQL, email/password sign-in, and a publishable-key client. The app never sends a database password or unrestricted server key to the browser.
 
-## Data isolation
+## Tenant isolation
 
-Each shop has a row in `shops`. A signed-in shop owner has a `shop_memberships` row. Every menu and ticket record carries that shop's ID. PostgreSQL row-level security checks membership on every read or write, so the browser cannot choose another shop's data. The browser uses only Amplify's publishable key; it never receives a database password or an unrestricted server key.
+Each shop has one owner account and a `shop_memberships` row. Menu items and sales carry a `shop_id`; PostgreSQL row-level security checks membership for each read and write. Owners/admins can manage menu items. Shop members can read sales and create tickets attributed to their own signed-in user. The client cannot update or delete saved tickets.
 
-A ticket stores its line items as a JSON snapshot in one sale row. Saving a ticket is one Data API write. No payment processor or external integration is called. Reports read the ticket rows and group them by payment mode.
+The schema is in `migrations/`. `sales_daily_summary` aggregates each shop's ticket count and total by payment mode and India business date, so the dashboard does not download every ticket to calculate daily totals. The dashboard shows the eight latest tickets and the complete daily totals.
 
-## Current state
+## Ticket behavior
 
-The POS uses shared storage only when the deployed app has Amplify backend settings. Otherwise it keeps the existing browser-only mode. The migration and client code in this branch describe the backend but do not create AWS resources. Existing browser-only tickets stay in that browser's local storage; they are not automatically imported into the shared database.
+Cash, UPI, and Swiggy are labels only; no payment integration is called. A ticket is one database write with a JSON snapshot of its line items. Offline tickets are queued in that browser and retried when the connection returns. The app caches the current shop menu and dashboard locally so it can reopen in offline mode after a successful sign-in on that device. Device-only tickets from before cloud setup remain in that browser and are not imported automatically.
 
-The Basic plan currently has a 1 BCU maximum backend capacity, 100 BCU-hours per backend per month and 1 GB database storage per backend. Reaching an allowance can pause backend service. Review current limits on the [AWS Amplify pricing page](https://aws.amazon.com/amplify/pricing/) before enabling the backend.
+## Environments
 
-## Provisioning
+Preview and production each have their own database and sign-in users. Preview has the deployed schema and has been checked with two isolated QA shops. The production environment must be deployed separately; preview users and records do not copy into production.
 
-After reviewing this branch, the existing Amplify app still needs its backend added and the migration deployed to its preview environment before this POS can use shared sign-in/data. That step creates an actual database and authentication service in AWS. For GitHub Pages, the repository also needs Actions variables named `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` (both are public values; the key is intended for browser use). Production should wait until access rules have been reviewed in preview.
+The GitHub Pages workflow reads the production backend's public URL and publishable key from repository Actions variables named `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY`. The GitHub Pages origin `https://manoj-s-d.github.io` is included in the backend sign-in trusted origins.
 
-## Shop owner onboarding
+## Operations and limits
 
-The first account signs up, creates a shop and receives the owner membership. Menu edits are restricted to shop owners/admins. Ticket rows can be created and read by a shop member and are immutable through the client API. Staff invitations are not included yet.
+The configured database starts at one backend capacity unit. Check current Amplify plan limits and usage in AWS before marketing a ticket-per-hour guarantee. The POS keeps ticket writes small and reads a daily summary plus the latest tickets, but real capacity depends on the backend plan and actual usage.
+
+Each shop can create its own account and shop. Staff invitation and cross-account shop membership management are not included yet.

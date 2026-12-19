@@ -10,7 +10,7 @@ A ticket stores its line items as a JSON snapshot in one sale row. Saving a tick
 
 ## Current state
 
-The POS uses shared storage only when the deployed app has Amplify backend settings. Otherwise it keeps the existing browser-only mode. The migration and client code in this branch describe the backend but do not create AWS resources.
+The POS uses shared storage only when the deployed app has Amplify backend settings. Otherwise it keeps the existing browser-only mode. The migration and client code in this branch describe the backend but do not create AWS resources. Existing browser-only tickets stay in that browser's local storage; they are not automatically imported into the shared database.
 
 The Basic plan currently has a 1 BCU maximum backend capacity, 100 BCU-hours per backend per month and 1 GB database storage per backend. Reaching an allowance can pause backend service. Review current limits on the [AWS Amplify pricing page](https://aws.amazon.com/amplify/pricing/) before enabling the backend.
 

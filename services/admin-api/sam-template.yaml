@@ -33,6 +33,8 @@ Parameters:
 Conditions:
   RemindersEnabled: !And
     - !Equals [!Ref EnableReminders, 'true']
+  EmailRemindersEnabled: !And
+    - !Condition RemindersEnabled
     - !Not [!Equals [!Ref SesSenderEmail, '']]
     - !Not [!Equals [!Ref SesIdentityArn, '']]
 Resources:
@@ -94,7 +96,7 @@ Resources:
             Method: ANY
   SesSendPolicy:
     Type: AWS::IAM::Policy
-    Condition: RemindersEnabled
+    Condition: EmailRemindersEnabled
     Properties:
       PolicyName: SendSubscriptionReminders
       Roles: [!Ref AdminApiExecutionRole]

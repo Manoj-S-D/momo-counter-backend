@@ -4,17 +4,17 @@
 
 - Email/password self-sign-up is disabled in the Amplify backend. Customers cannot create their own accounts or shops.
 - `platform_admins` stores the platform owner list. It is read-only to signed-in users and never permits users to grant themselves admin access.
-- The owner panel creates customer sign-ins, shops, memberships, and subscriptions; edits plans and renewal dates; and activates or suspends logins.
+- The owner panel creates customer sign-ins, shops, memberships, and subscriptions; edits plans and renewal dates; records permission for subscription service emails; and activates or suspends logins.
 - Customer accounts see the plan, renewal date, days remaining, unread reminders, and an admin-provided upgrade link. Bill creation stops after expiry.
 - The owner API validates the signed-in JWT against `platform_admins` before elevated actions. Its AWS role is limited to the production Amplify branch and its database token permission.
 
 ## Email reminders
 
-A daily EventBridge rule can generate in-app notifications and SES emails 7 days and 1 day before expiry, on expiry, and one day after expiry. Reminder records are unique per shop and subscription end date, and email sending uses a short claim to reduce duplicate sends.
+A daily EventBridge rule can generate in-app notifications and SES emails 7 days and 1 day before expiry, on expiry, and one day after expiry. Reminder records are unique per shop and subscription end date, and email sending uses a short claim to reduce duplicate sends. Email is sent only when the owner panel has recorded the shop owner's agreement to receive subscription service messages; unchecking the consent control stops future emails while preserving in-app reminders.
 
-The API stack is live with reminder email scheduling disabled. AWS shows the SES production access request as pending review in `ap-south-1`; `SendingEnabled` is true but `ProductionAccessEnabled` remains false. The verified sender identity lookup returned no identities in that region. The SES sender address and identity ARN must be confirmed before email reminders can be enabled. Production access is region-specific, and SES still requires a verified sender identity even after approval.
+The API stack is live with its reminder schedule disabled. `sdmanoj365@gmail.com` is verified in `ap-south-1` (identity ARN `arn:aws:ses:ap-south-1:707685523615:identity/sdmanoj365@gmail.com`). The SES account remains in the sandbox and the production access case is pending customer action. AWS requests expected volume, the source of recipient permission, bounce/complaint handling, and a sample email. Account-level suppression is enabled for both bounces and complaints; SES suppresses affected addresses and the SES dashboard provides send/bounce/complaint metrics. The user must provide an honest volume estimate and confirm the opt-in process before replying to AWS. The schedule should remain disabled until SES approves production access.
 
-To enable reminders after the sender is confirmed, update the stack parameters `EnableReminders=true`, `SesSenderEmail`, `SesIdentityArn`, and `SesRegion` using `services/admin-api/sam-template.yaml`. Only the exact identity ARN receives `ses:SendEmail` permission; the daily schedule is otherwise absent.
+To enable the daily in-app reminder schedule after launch approval, update `EnableReminders=true`. SES email permission is separately added only when sender email and exact identity ARN are supplied; only that SES identity receives `ses:SendEmail` permission. Keep the schedule disabled while the account is sandboxed.
 
 ## Deployment
 

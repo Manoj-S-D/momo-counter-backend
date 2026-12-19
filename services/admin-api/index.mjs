@@ -1,16 +1,15 @@
 import { createClient } from '@aws-amplifygen3/backend-client-js';
 import { createServerAdmin } from '@aws-amplifygen3/auth-js/server';
 import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
+import credentialProviders from '@aws-sdk/credential-providers';
 
 const backendUrl = process.env.AMPLIFY_BACKEND_URL;
 const publishableKey = process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY;
 const senderEmail = process.env.SES_SENDER_EMAIL;
 const ses = new SESv2Client({ region: process.env.SES_REGION || process.env.AWS_REGION });
+const credentialsProvider = credentialProviders.fromNodeProviderChain();
 const adminAuth = createServerAdmin({ baseUrl: `${backendUrl}/auth` });
-const elevated = createClient(backendUrl, { awsCredentialsProvider: async () => {
-  const { defaultProvider } = await import('@aws-sdk/credential-providers');
-  return defaultProvider()();
-} });
+const elevated = createClient(backendUrl, { awsCredentialsProvider: credentialsProvider });
 
 const indiaDate = (date = new Date()) => {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
@@ -52,7 +51,7 @@ async function listUsersById() {
 
 async function listShops() {
   const shops = dataOrThrow(await elevated.from('shops').select('id,name,owner_user_id,created_at').order('created_at', { ascending: false }), 'Could not load shops.') || [];
-  const subscriptions = dataOrThrow(await elevated.from('subscriptions').select('shop_id,plan,status,starts_at,ends_at,upgrade_url,updated_at'), 'Could not load subscriptions.') || [];
+  const subscriptions = dataOrThrow(await elevated.from('subscriptions').select('shop_id,plan,status,starts_at,ends_at,upgrade_url,service_email_consent_at,updated_at'), 'Could not load subscriptions.') || [];
   const userMap = await listUsersById();
   const subscriptionMap = new Map(subscriptions.map((subscription) => [subscription.shop_id, subscription]));
   return shops.map((shop) => ({ ...shop, owner: userMap.get(shop.owner_user_id) || null, subscription: subscriptionMap.get(shop.id) || null }));
@@ -64,8 +63,8 @@ async function createShopAccount(body) {
   const shopName = String(body.shopName || '').trim();
   const password = String(body.password || '');
   const endsAt = String(body.endsAt || '');
-  if (!email || !name || !shopName || password.length < 8 || !/^\d{4}-\d{2}-\d{2}$/.test(endsAt)) {
-    throw Object.assign(new Error('Enter the customer, shop, password (at least 8 characters), and subscription end date.'), { statusCode: 400 });
+  if (!email || !name || !shopName || password.length < 8 || !/^\d{4}-\d{2}-\d{2}$/.test(endsAt) || body.serviceEmailConsent !== true) {
+    throw Object.assign(new Error('Enter the customer, shop, password (at least 8 characters), subscription end date, and confirm the customer agreed to service emails.'), { statusCode: 400 });
   }
   const created = dataOrThrow(await adminAuth.createUser({ email, password, name }), 'Could not create the customer account.');
   const user = created.user;
@@ -73,7 +72,7 @@ async function createShopAccount(body) {
   try {
     const shop = dataOrThrow(await elevated.from('shops').insert({ name: shopName, owner_user_id: user.id }).select('id,name,owner_user_id,created_at').single(), 'Could not create the shop record.');
     dataOrThrow(await elevated.from('shop_memberships').insert({ shop_id: shop.id, user_id: user.id, role: 'owner' }), 'Could not link the customer to the shop.');
-    const subscription = dataOrThrow(await elevated.from('subscriptions').insert({ shop_id: shop.id, plan: String(body.plan || 'Basic').trim() || 'Basic', status: 'active', starts_at: indiaDate(), ends_at: endsAt, upgrade_url: body.upgradeUrl || null }).select('*').single(), 'Could not save the subscription.');
+    const subscription = dataOrThrow(await elevated.from('subscriptions').insert({ shop_id: shop.id, plan: String(body.plan || 'Basic').trim() || 'Basic', status: 'active', starts_at: indiaDate(), ends_at: endsAt, upgrade_url: body.upgradeUrl || null, service_email_consent_at: new Date().toISOString() }).select('*').single(), 'Could not save the subscription.');
     return { ...shop, owner: user, subscription };
   } catch (error) {
     await adminAuth.deleteUser({ userId: user.id }).catch(() => {});
@@ -90,6 +89,11 @@ async function updateShop(shopId, body) {
     starts_at: String(body.startsAt ?? current.subscription?.starts_at ?? indiaDate()),
     ends_at: String(body.endsAt ?? current.subscription?.ends_at ?? ''),
     upgrade_url: body.upgradeUrl === undefined ? current.subscription?.upgrade_url ?? null : body.upgradeUrl || null,
+    service_email_consent_at: body.serviceEmailConsent === undefined
+      ? current.subscription?.service_email_consent_at ?? null
+      : body.serviceEmailConsent === true
+        ? current.subscription?.service_email_consent_at || new Date().toISOString()
+        : null,
     updated_at: new Date().toISOString(),
   };
   if (!['active', 'suspended', 'expired'].includes(next.status) || !next.ends_at || !next.plan) throw Object.assign(new Error('Check the plan, status, and subscription dates.'), { statusCode: 400 });
@@ -108,14 +112,13 @@ async function setUserActive(userId, active) {
 }
 
 async function sendReminderEmails() {
-  if (!senderEmail) throw new Error('SES_SENDER_EMAIL is not configured.');
   const shops = await listShops();
   const today = indiaDate();
   const created = [];
   for (const shop of shops) {
     const sub = shop.subscription;
     const recipient = shop.owner?.email;
-    if (!sub || !recipient || sub.status !== 'active') continue;
+    if (!sub || sub.status !== 'active') continue;
     const days = Math.ceil((Date.parse(`${sub.ends_at}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
     const kind = days === 7 ? '7-days' : days === 1 ? '1-day' : days === 0 ? 'expires-today' : days < 0 && days >= -1 ? 'expired' : null;
     if (!kind) continue;
@@ -132,7 +135,7 @@ async function sendReminderEmails() {
       if (found.error) throw new Error(found.error.message);
       notification = found.data;
     }
-    if (!notification || notification.email_sent_at) continue;
+    if (!notification || notification.email_sent_at || !senderEmail || !recipient || !sub.service_email_consent_at) continue;
     const now = new Date();
     const staleClaimBefore = new Date(now.getTime() - 15 * 60 * 1000).toISOString();
     const claimed = await elevated.from('subscription_notifications')

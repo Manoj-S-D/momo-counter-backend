@@ -11,7 +11,7 @@ export default function PlatformAdminPanel({ session, onClose }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [draft, setDraft] = useState({ email: '', name: '', password: '', shopName: '', plan: 'Basic', endsAt: '', upgradeUrl: '' });
+  const [draft, setDraft] = useState({ email: '', name: '', password: '', shopName: '', plan: 'Basic', endsAt: '', upgradeUrl: '', serviceEmailConsent: false });
   const serviceReady = Boolean(import.meta.env.VITE_POS_ADMIN_API_URL);
 
   const loadShops = async () => {
@@ -36,7 +36,7 @@ export default function PlatformAdminPanel({ session, onClose }) {
     setNotice('');
     try {
       await adminApiRequest('/admin/shops', session, { method: 'POST', body: JSON.stringify(draft) });
-      setDraft({ email: '', name: '', password: '', shopName: '', plan: 'Basic', endsAt: '', upgradeUrl: '' });
+      setDraft({ email: '', name: '', password: '', shopName: '', plan: 'Basic', endsAt: '', upgradeUrl: '', serviceEmailConsent: false });
       setNotice('Customer account and shop created.');
       await loadShops();
     } catch (requestError) {
@@ -95,6 +95,7 @@ export default function PlatformAdminPanel({ session, onClose }) {
           <label className="text-sm">Subscription ends<input required type="date" min={isoToday()} value={draft.endsAt} onChange={(e) => setDraft({ ...draft, endsAt: e.target.value })} className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>
           <label className="text-sm sm:col-span-2 lg:col-span-3">Upgrade link (optional)<input type="url" value={draft.upgradeUrl} onChange={(e) => setDraft({ ...draft, upgradeUrl: e.target.value })} placeholder="https://…" className="mt-1 h-10 w-full rounded-lg border border-input bg-background px-3" /></label>
         </div>
+        <label className="flex items-start gap-2 text-sm"><input required type="checkbox" checked={draft.serviceEmailConsent} onChange={(e) => setDraft({ ...draft, serviceEmailConsent: e.target.checked })} className="mt-1" /><span>Customer has agreed to receive service emails about subscription renewals and account access. I have recorded their consent.</span></label>
         <button disabled={busy || !serviceReady} className="flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60"><ApperIcon name="UserPlus" size={16} />{busy ? 'Saving…' : 'Create customer account'}</button>
       </form>
       <div className="space-y-3"><div className="flex items-center justify-between"><h3 className="font-semibold">Shops and subscriptions</h3><span className="text-xs text-muted-foreground">{shops.length} accounts</span></div>
@@ -106,8 +107,8 @@ export default function PlatformAdminPanel({ session, onClose }) {
 
 function ShopSubscription({ shop, busy, onSave, onSetActive }) {
   const sub = shop.subscription || {};
-  const [form, setForm] = useState({ plan: sub.plan || 'Basic', status: sub.status || 'active', startsAt: dateInput(sub.starts_at) || isoToday(), endsAt: dateInput(sub.ends_at), upgradeUrl: sub.upgrade_url || '' });
-  useEffect(() => setForm({ plan: sub.plan || 'Basic', status: sub.status || 'active', startsAt: dateInput(sub.starts_at) || isoToday(), endsAt: dateInput(sub.ends_at), upgradeUrl: sub.upgrade_url || '' }), [sub.plan, sub.status, sub.starts_at, sub.ends_at, sub.upgrade_url]);
+  const [form, setForm] = useState({ plan: sub.plan || 'Basic', status: sub.status || 'active', startsAt: dateInput(sub.starts_at) || isoToday(), endsAt: dateInput(sub.ends_at), upgradeUrl: sub.upgrade_url || '', serviceEmailConsent: Boolean(sub.service_email_consent_at) });
+  useEffect(() => setForm({ plan: sub.plan || 'Basic', status: sub.status || 'active', startsAt: dateInput(sub.starts_at) || isoToday(), endsAt: dateInput(sub.ends_at), upgradeUrl: sub.upgrade_url || '', serviceEmailConsent: Boolean(sub.service_email_consent_at) }), [sub.plan, sub.status, sub.starts_at, sub.ends_at, sub.upgrade_url, sub.service_email_consent_at]);
   const accountIsBanned = Boolean(shop.owner?.banned);
   return (
     <form onSubmit={(event) => { event.preventDefault(); onSave(form); }} className="rounded-xl border border-border p-4">
@@ -119,6 +120,7 @@ function ShopSubscription({ shop, busy, onSave, onSetActive }) {
         <label className="text-xs font-medium">Ends<input type="date" value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-2 text-sm" /></label>
         <label className="text-xs font-medium">Upgrade link<input type="url" value={form.upgradeUrl} onChange={(e) => setForm({ ...form, upgradeUrl: e.target.value })} placeholder="Optional" className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-2 text-sm" /></label>
       </div>
+      <label className="mt-3 flex items-start gap-2 text-xs"><input type="checkbox" checked={form.serviceEmailConsent} onChange={(e) => setForm({ ...form, serviceEmailConsent: e.target.checked })} className="mt-0.5" /><span>Customer has agreed to receive subscription and account service emails. Uncheck to stop future emails.</span></label>
       <div className="mt-3 flex justify-end"><button disabled={busy || !import.meta.env.VITE_POS_ADMIN_API_URL} className="flex h-9 items-center gap-2 rounded-lg bg-secondary px-3 text-sm font-semibold text-secondary-foreground disabled:opacity-50"><ApperIcon name="Save" size={15} />Save subscription</button></div>
     </form>
   );

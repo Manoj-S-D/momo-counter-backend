@@ -446,18 +446,18 @@ export default function Home() {
 
   return (
     <div className="space-y-6">
-      <section className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
+      <section className="flex min-w-0 flex-col justify-between gap-4 lg:flex-row lg:items-start">
+        <div className="min-w-0">
           <p className="text-sm text-muted-foreground">Good food, clear books.</p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight">Counter{cloud && shop ? ` · ${shop.name}` : ''}</h1>
-          <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>{!cloud && <p className="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900">Device-only mode: tickets and menu are saved on this device until the shared shop backend is enabled.</p>}{cloud && <p className="mt-1 text-xs text-emerald-700">Shared shop data · signed in as {session?.user?.email}</p>}{cloud && session && <button onClick={async () => { await signOut(); setSession(null); setShop(null); setDailySummary(null); setDailySummaryDate(''); }} className="mt-2 text-xs underline underline-offset-4">Sign out</button>}
+          <h1 className="mt-1 break-words text-2xl font-bold tracking-tight sm:text-3xl">Counter{cloud && shop ? ` · ${shop.name}` : ''}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>{!cloud && <p className="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900">Device-only mode: tickets and menu are saved on this device until the shared shop backend is enabled.</p>}{cloud && <p className="mt-1 break-all text-xs text-emerald-700">Shared shop data · signed in as {session?.user?.email}</p>}{cloud && session && <button onClick={async () => { await signOut(); setSession(null); setShop(null); setDailySummary(null); setDailySummaryDate(''); }} className="mt-2 text-xs underline underline-offset-4">Sign out</button>}
         </div>
-        <div className="flex flex-wrap gap-2 self-start">
-          <button onClick={() => setPrinterOpen((open) => !open)} className="flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap lg:shrink-0">
+          <button onClick={() => setPrinterOpen((open) => !open)} className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
             <ApperIcon name="Printer" size={17} />
             {printerOpen ? 'Close printer setup' : 'Printer setup'}
           </button>
-          <button onClick={() => setMenuOpen((open) => !open)} className="flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <button onClick={() => setMenuOpen((open) => !open)} className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
             <ApperIcon name="Settings2" size={17} />
             {menuOpen ? 'Close menu setup' : 'Manage menu'}
           </button>
@@ -556,15 +556,15 @@ export default function Home() {
 
       <section className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <label className="relative flex-1">
+          <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center">
+            <label className="relative min-w-0 flex-1">
               <span className="sr-only">Search menu</span>
               <ApperIcon name="Search" size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a momo or drink…" className="h-11 w-full rounded-lg border border-input bg-card pl-10 pr-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
             </label>
-            <div className="flex gap-2 overflow-x-auto pb-1">
+            <div className="flex min-w-0 gap-2 overflow-x-auto pb-1 lg:max-w-full">
               {categories.map((item) => (
-                <button key={item} onClick={() => setCategory(item)} className={`rounded-lg border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${category === item ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card hover:bg-accent'}`}>
+                <button key={item} onClick={() => setCategory(item)} className={`min-h-11 shrink-0 whitespace-nowrap rounded-lg border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${category === item ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card hover:bg-accent'}`}>
                   {item}
                 </button>
               ))}

@@ -94,6 +94,9 @@ export default function Home() {
         return;
       }
       const data = await loadShopData(memberShop.id);
+      let pending = [];
+      try { pending = JSON.parse(localStorage.getItem(outboxKey(memberShop.id)) || '[]'); } catch { pending = []; }
+      data.sales = [...pending.filter((bill) => !data.sales.some((saved) => saved.id === bill.id)), ...data.sales];
       if (!active) return;
       if (!data.menu.length) {
         await seedMenu(memberShop.id, DEFAULT_MENU);
@@ -339,6 +342,15 @@ export default function Home() {
         <button disabled={authBusy} className="h-11 w-full rounded-lg bg-primary px-4 font-semibold text-primary-foreground disabled:opacity-60">{authBusy ? 'Please wait…' : authMode === 'signup' ? 'Create account' : 'Sign in'}</button>
       </form>
       <button onClick={() => { setAuthMode(authMode === 'signup' ? 'signin' : 'signup'); setCloudError(''); }} className="mt-4 text-sm font-medium underline underline-offset-4">{authMode === 'signup' ? 'Already have an account? Sign in' : 'New shop? Create an account'}</button>
+    </section>
+  );
+
+  if (cloud && session && !shop && cloudError) return (
+    <section className="mx-auto max-w-md rounded-2xl border border-border bg-card p-6 shadow-sm">
+      <h1 className="text-xl font-bold">Could not open your shop</h1>
+      <p role="alert" className="mt-3 text-sm text-destructive">{cloudError}</p>
+      <button onClick={() => window.location.reload()} className="mt-4 h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground">Try again</button>
+      <button onClick={async () => { await signOut(); setSession(null); setShop(null); }} className="ml-3 text-sm underline underline-offset-4">Sign out</button>
     </section>
   );
 

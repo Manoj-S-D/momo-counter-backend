@@ -70,7 +70,7 @@ export default function Home() {
     if (!cloud) return;
     let active = true;
     getSession().then((value) => {
-      if (active) setSession(value);
+      if (active) { setSession(value); if (value) setCloudLoading(true); }
     }).catch((error) => {
       if (active) setCloudError(error.message || 'Could not check sign-in.');
     }).finally(() => {
@@ -301,6 +301,7 @@ export default function Home() {
         setAuthMode('signin');
         setCloudError('Check your email if verification is required, then sign in.');
       } else {
+        setCloudLoading(true);
         setSession(activeSession);
       }
     } catch (error) {
@@ -375,7 +376,7 @@ export default function Home() {
         <div>
           <p className="text-sm text-muted-foreground">Good food, clear books.</p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight">Counter{cloud && shop ? ` · ${shop.name}` : ''}</h1>
-          <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>{cloud && <p className="mt-1 text-xs text-emerald-700">Shared shop data · signed in as {session?.user?.email}</p>}{cloud && session && <button onClick={async () => { await signOut(); setSession(null); setShop(null); }} className="mt-2 text-xs underline underline-offset-4">Sign out</button>}
+          <p className="mt-2 text-sm text-muted-foreground">Choose a half or full plate, then select how the customer paid.</p>{!cloud && <p className="mt-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900">Device-only mode: tickets and menu are saved on this device until the shared shop backend is enabled.</p>}{cloud && <p className="mt-1 text-xs text-emerald-700">Shared shop data · signed in as {session?.user?.email}</p>}{cloud && session && <button onClick={async () => { await signOut(); setSession(null); setShop(null); }} className="mt-2 text-xs underline underline-offset-4">Sign out</button>}
         </div>
         <div className="flex flex-wrap gap-2 self-start">
           <button onClick={() => setPrinterOpen((open) => !open)} className="flex h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

@@ -9,7 +9,12 @@
   "backend": {
     "auth": {
       "appName": "Momo Counter",
-      "emailAndPassword": { "enabled": true }
+      "emailAndPassword": {
+        "enabled": true
+      },
+      "trustedOrigins": [
+        "https://manoj-s-d.github.io"
+      ]
     },
     "database": {
       "maxBackendCapacityUnits": 1

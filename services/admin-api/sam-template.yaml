@@ -44,7 +44,7 @@ Resources:
       CorsConfiguration:
         AllowOrigins: !Ref AdminOrigins
         AllowHeaders: [authorization, content-type]
-        AllowMethods: [GET, POST, PATCH, OPTIONS]
+        AllowMethods: [GET, POST, PATCH, DELETE, OPTIONS]
         MaxAge: 600
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20

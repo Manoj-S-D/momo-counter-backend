@@ -45,10 +45,9 @@ export async function checkPlatformAdmin() {
 export async function getShopSubscription(shopId) {
   if (!shopId) return null;
   const backend = getPosBackend();
-  return unwrap(
-    await backend.from('subscriptions').select('plan,status,starts_at,ends_at,upgrade_url').eq('shop_id', shopId).maybeSingle(),
-    'Could not load subscription',
-  );
+  let result = await backend.from('subscriptions').select('plan,status,starts_at,ends_at,upgrade_url,payment_status,grace_days').eq('shop_id', shopId).maybeSingle();
+  if (result.error) result = await backend.from('subscriptions').select('plan,status,starts_at,ends_at,upgrade_url').eq('shop_id', shopId).maybeSingle();
+  return unwrap(result, 'Could not load subscription');
 }
 
 export async function getSubscriptionNotifications(shopId) {
@@ -149,8 +148,9 @@ export async function loadShopData(shopId, pendingBills = []) {
     // Preserve compatibility with an environment before the availability migration is applied.
     menuResult = await backend.from('menu_items').select('id, name, category, half_price, full_price, icon').eq('shop_id', shopId).order('name');
   }
-  const [salesResult, summaryResult, modesResult] = await Promise.all([
-    backend.from('sales').select('id, bill_number, created_at, customer, payment_mode, items, total, order_status').eq('shop_id', shopId).gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }).limit(8),
+  let salesResult = await backend.from('sales').select('id, bill_number, created_at, customer, payment_mode, items, total, order_status').eq('shop_id', shopId).gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }).limit(8);
+  if (salesResult.error) salesResult = await backend.from('sales').select('id, bill_number, created_at, customer, payment_mode, items, total').eq('shop_id', shopId).gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }).limit(8);
+  const [summaryResult, modesResult] = await Promise.all([
     backend.from('sales_daily_summary').select('payment_mode, bill_count, total').eq('shop_id', shopId).eq('business_date', date),
     backend.from('shop_payment_modes').select('mode').eq('shop_id', shopId).eq('enabled', true).order('mode'),
   ]);

@@ -209,10 +209,15 @@ async function updateShop(shopId, body, actorUserId) {
   return { ...current, account_status: accountStatus, subscription: saved };
 }
 
-async function setUserActive(userId, active) {
+async function setUserActive(userId, active, actorUserId) {
+  const shop = (await listShops()).find((row) => row.owner_user_id === userId);
+  if (!shop) throw Object.assign(new Error('Shop not found for that account.'), { statusCode: 404 });
+  const accountStatus = active ? 'active' : 'suspended';
+  dataOrThrow(await elevated.from('shops').update({ account_status: accountStatus, closed_at: null }).eq('id', shop.id), 'Could not update shop access.');
   const user = active
     ? dataOrThrow(await adminAuth.unbanUser({ userId }), 'Could not activate account.')
     : dataOrThrow(await adminAuth.banUser({ userId, reason: 'Account deactivated by platform administrator.' }), 'Could not deactivate account.');
+  await writeAudit(actorUserId, shop.id, active ? 'shop_access_restored' : 'shop_access_suspended', { userId, accountStatus });
   return user;
 }
 
@@ -292,8 +297,7 @@ export const handler = async (event) => {
     const userMatch = path.match(/\\/admin\\/users\\/([^/]+)\\/activation$/);
     if (method === 'PATCH' && userMatch) {
       const body = JSON.parse(event.body || '{}');
-      await writeAudit(admin.userId, null, body.active ? 'user_access_restored' : 'user_access_suspended', { userId: decodeURIComponent(userMatch[1]) });
-      return json(200, { user: await setUserActive(decodeURIComponent(userMatch[1]), body.active === true) }, event);
+      return json(200, { user: await setUserActive(decodeURIComponent(userMatch[1]), body.active === true, admin.userId) }, event);
     }
     return json(404, { error: 'Route not found.' }, event);
   } catch (error) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { checkPlatformAdmin, findMyShop, getPosBackend, getSession, getShopSubscription, getSubscriptionNotifications, isNetworkFailure, loadShopData, markSubscriptionNotificationRead, removeMenuItem as removeCloudMenuItem, saveMenuItem as saveCloudMenuItem, saveSale as saveCloudSale, seedMenu, signIn, signOut } from '@/services/posBackend';
 import ApperIcon from '@/components/ApperIcon';
 import PlatformAdminPanel from '@/components/PlatformAdminPanel';
@@ -77,6 +77,8 @@ export default function Home() {
   const [notice, setNotice] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [printerOpen, setPrinterOpen] = useState(false);
+  const [printingBill, setPrintingBill] = useState(null);
+  const printingRef = useRef(false);
   const [printerMethod, setPrinterMethod] = useState(() => loadLocal('momo-counter-printer-method-v1', 'USB'));
   const [paperWidth, setPaperWidth] = useState(() => loadLocal('momo-counter-printer-width-v1', 58));
   const [editingId, setEditingId] = useState(null);
@@ -356,8 +358,17 @@ export default function Home() {
   };
 
   const printBill = (sale) => {
+    if (printingRef.current) return;
+    printingRef.current = true;
+    setPrintingBill(sale.billNumber);
+    const releasePrintLock = () => {
+      if (!printingRef.current) return;
+      printingRef.current = false;
+      setPrintingBill(null);
+    };
     const receipt = window.open('', '_blank', 'width=420,height=640');
     if (!receipt) {
+      releasePrintLock();
       setNotice('Printing was blocked. Allow pop-ups for this POS, then tap Print bill again.');
       window.setTimeout(() => setNotice(''), 5000);
       return;
@@ -384,12 +395,19 @@ export default function Home() {
       .foot{margin:12px 0 0}
       @media print{html,body{height:auto;min-height:0}}
     </style></head><body><h1>Momo Counter</h1><p class="muted">Customer Bill</p><hr><p class="meta">Bill: ${escapeHtml(sale.billNumber)}<br>Date: ${escapeHtml(new Date(sale.createdAt).toLocaleString('en-IN'))}<br>Customer: ${escapeHtml(sale.customer)}<br>Paid via: ${escapeHtml(sale.paymentMode)}</p><hr><table>${rows}<tr><td class="total">Total</td><td class="amount total">₹${escapeHtml(sale.total)}</td></tr></table><hr><p class="foot">Thank you! Visit again.</p></body></html>`;
-    receipt.onafterprint = () => receipt.close();
+    receipt.onafterprint = () => { releasePrintLock(); receipt.close(); };
+    receipt.onbeforeunload = releasePrintLock;
     receipt.document.open();
     receipt.document.write(html);
     receipt.document.close();
     receipt.focus();
-    receipt.print();
+    try {
+      receipt.print();
+    } catch (error) {
+      releasePrintLock();
+      receipt.close();
+      setNotice(`Could not open the print dialog: ${error.message || 'Please try again.'}`);
+    }
   };
 
   const testPrint = () => printBill({
@@ -680,7 +698,7 @@ export default function Home() {
         <div className="flex items-center justify-between border-b border-border px-4 py-4"><div><p className="text-xs uppercase tracking-wider text-muted-foreground">{cloud && shop ? `Saved to ${shop.name}` : 'Saved to this device'}</p><h2 className="font-semibold">Recent bills</h2></div><span className="text-xs text-muted-foreground">Newest first</span></div>
         {!todaySales.length ? <div className="px-4 py-10 text-center"><ApperIcon name="Receipt" size={28} className="mx-auto text-muted-foreground" /><p className="mt-3 font-medium">No bills yet today</p><p className="mt-1 text-sm text-muted-foreground">Saved bills will appear here and update the payment totals.</p></div> : (
           <div className="divide-y divide-border">
-            {todaySales.slice(0, 8).map((sale) => <div key={sale.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div><p className="font-mono text-sm font-semibold">{sale.billNumber}</p><p className="mt-1 text-xs text-muted-foreground">{new Date(sale.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {sale.customer} · {sale.paymentMode}</p><p className="mt-1 text-xs text-muted-foreground">{sale.items.map((item) => `${item.name} ${item.plate || ''} × ${item.qty}`).join(' · ')}</p></div><div className="flex items-center gap-4"><span className="font-semibold tabular-nums">{currency.format(sale.total)}</span><button onClick={() => printBill(sale)} aria-label={`Print bill ${sale.billNumber}`} className="grid h-10 w-10 place-items-center rounded-lg border border-border hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ApperIcon name="Printer" size={17} /></button></div></div>)}
+            {todaySales.slice(0, 8).map((sale) => <div key={sale.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div><p className="font-mono text-sm font-semibold">{sale.billNumber}</p><p className="mt-1 text-xs text-muted-foreground">{new Date(sale.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {sale.customer} · {sale.paymentMode}</p><p className="mt-1 text-xs text-muted-foreground">{sale.items.map((item) => `${item.name} ${item.plate || ''} × ${item.qty}`).join(' · ')}</p></div><div className="flex items-center gap-4"><span className="font-semibold tabular-nums">{currency.format(sale.total)}</span><button onClick={() => printBill(sale)} disabled={Boolean(printingBill)} aria-label={printingBill ? 'Print dialog open' : `Print bill ${sale.billNumber}`} title={printingBill ? 'Finish or close the current print dialog first' : 'Print bill'} className="grid h-10 w-10 place-items-center rounded-lg border border-border hover:bg-accent disabled:cursor-wait disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ApperIcon name="Printer" size={17} /></button></div></div>)}
           </div>
         )}
       </section>

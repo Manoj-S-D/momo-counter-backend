@@ -356,16 +356,37 @@ export default function Home() {
   };
 
   const printBill = (sale) => {
-    const rows = sale.items.map((item) =>
-      `<tr><td>${escapeHtml(item.name)} — ${escapeHtml(item.plate)} × ${escapeHtml(item.qty)}</td><td style="text-align:right">₹${escapeHtml(item.price * item.qty)}</td></tr>`
-    ).join('');
     const receipt = window.open('', '_blank', 'width=420,height=640');
     if (!receipt) {
-      window.print();
+      setNotice('Printing was blocked. Allow pop-ups for this POS, then tap Print bill again.');
+      window.setTimeout(() => setNotice(''), 5000);
       return;
     }
+
     const width = [58, 80].includes(Number(paperWidth)) ? Number(paperWidth) : 58;
-    receipt.document.write(`<!doctype html><html><head><title>Bill ${escapeHtml(sale.billNumber)}</title><style>@page{size:${width}mm auto;margin:2mm}body{font:14px Arial,sans-serif;width:${width - 4}mm;max-width:100%;margin:4mm auto;color:#222}h1{text-align:center;font-size:21px;margin-bottom:4px}.muted{text-align:center;color:#666;font-size:12px}hr{border:0;border-top:1px dashed #aaa;margin:16px 0}table{width:100%;border-collapse:collapse}td{padding:6px 0}.total{font-size:18px;font-weight:bold}.foot{text-align:center;font-size:12px;margin-top:22px}</style></head><body><h1>Momo Counter</h1><p class="muted">Customer Bill</p><hr/><p>Bill: ${escapeHtml(sale.billNumber)}<br/>Date: ${escapeHtml(new Date(sale.createdAt).toLocaleString('en-IN'))}<br/>Customer: ${escapeHtml(sale.customer)}<br/>Paid via: ${escapeHtml(sale.paymentMode)}</p><hr/><table>${rows}<tr><td class="total">Total</td><td class="total" style="text-align:right">₹${escapeHtml(sale.total)}</td></tr></table><hr/><p class="foot">Thank you! Visit again.</p></body></html>`);
+    const rows = sale.items.map((item) =>
+      `<tr><td>${escapeHtml(item.name)} — ${escapeHtml(item.plate)} × ${escapeHtml(item.qty)}</td><td class="amount">₹${escapeHtml(item.price * item.qty)}</td></tr>`
+    ).join('');
+    const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bill ${escapeHtml(sale.billNumber)}</title><style>
+      @page{size:${width}mm auto;margin:0}
+      *{box-sizing:border-box}
+      html,body{margin:0;padding:0;width:${width}mm}
+      body{font:12px/1.35 Arial,sans-serif;color:#222;padding:3mm}
+      h1{text-align:center;font-size:18px;margin:0 0 2px}
+      .muted,.foot{text-align:center;color:#555;font-size:11px}
+      hr{border:0;border-top:1px dashed #888;margin:10px 0}
+      .meta{line-height:1.5}
+      table{width:100%;border-collapse:collapse;table-layout:fixed}
+      td{padding:4px 0;vertical-align:top;overflow-wrap:anywhere}
+      td.amount{text-align:right;white-space:nowrap;width:22mm}
+      tr,.total{break-inside:avoid;page-break-inside:avoid}
+      .total{font-size:15px;font-weight:bold}
+      .foot{margin:12px 0 0}
+      @media print{html,body{height:auto;min-height:0}}
+    </style></head><body><h1>Momo Counter</h1><p class="muted">Customer Bill</p><hr><p class="meta">Bill: ${escapeHtml(sale.billNumber)}<br>Date: ${escapeHtml(new Date(sale.createdAt).toLocaleString('en-IN'))}<br>Customer: ${escapeHtml(sale.customer)}<br>Paid via: ${escapeHtml(sale.paymentMode)}</p><hr><table>${rows}<tr><td class="total">Total</td><td class="amount total">₹${escapeHtml(sale.total)}</td></tr></table><hr><p class="foot">Thank you! Visit again.</p></body></html>`;
+    receipt.onafterprint = () => receipt.close();
+    receipt.document.open();
+    receipt.document.write(html);
     receipt.document.close();
     receipt.focus();
     receipt.print();

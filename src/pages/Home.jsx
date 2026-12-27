@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { checkPlatformAdmin, findMyShop, getPosBackend, getSession, getShopSubscription, getSubscriptionNotifications, isNetworkFailure, loadShopData, markSubscriptionNotificationRead, removeMenuItem as removeCloudMenuItem, saveMenuItem as saveCloudMenuItem, saveSale as saveCloudSale, seedMenu, signIn, signOut } from '@/services/posBackend';
+import { checkPlatformAdmin, findMyShop, getPosBackend, getSession, getShopSubscription, getSubscriptionNotifications, isNetworkFailure, loadShopData, markSubscriptionNotificationRead, removeMenuItem as removeCloudMenuItem, saveMenuItem as saveCloudMenuItem, saveSale as saveCloudSale, seedMenu, signIn, signOut, savePaymentMode as saveCloudPaymentMode, loadSalesHistory, updateSale as updateCloudSale } from '@/services/posBackend';
 import ApperIcon from '@/components/ApperIcon';
 import PlatformAdminPanel from '@/components/PlatformAdminPanel';
 import { addSaleToDailySummary, emptyDailySummary, getBusinessDate, PAYMENT_MODES } from '@/utils/posMetrics';
@@ -71,6 +71,15 @@ export default function Home() {
   const [menu, setMenu] = useState(() => loadLocal(menuKey, DEFAULT_MENU));
   const [cart, setCart] = useState([]);
   const [mode, setMode] = useState('Cash');
+  const [paymentModes, setPaymentModes] = useState(PAYMENT_MODES);
+  const [newPaymentMode, setNewPaymentMode] = useState('');
+  const [editingOrder, setEditingOrder] = useState(null);
+  const [orderHistory, setOrderHistory] = useState([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyFrom, setHistoryFrom] = useState(() => getBusinessDate());
+  const [historyTo, setHistoryTo] = useState(() => getBusinessDate());
+  const [historyPaymentMode, setHistoryPaymentMode] = useState('');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
   const [customer, setCustomer] = useState('');
@@ -83,7 +92,7 @@ export default function Home() {
   const [paperWidth, setPaperWidth] = useState(() => loadLocal('momo-counter-printer-width-v1', 58));
   const [editingId, setEditingId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
-  const [draft, setDraft] = useState({ name: '', category: 'Veg', halfPrice: '', fullPrice: '' });
+  const [draft, setDraft] = useState({ name: '', category: 'Veg', halfPrice: '', fullPrice: '', active: true });
   const cloud = getPosBackend();
   const [session, setSession] = useState(null);
   const [shop, setShop] = useState(null);
@@ -153,6 +162,7 @@ export default function Home() {
       setSubscription(memberSubscription);
       setSubscriptionNotifications(reminders);
       setMenu(data.menu);
+      setPaymentModes(data.paymentModes || PAYMENT_MODES);
       setSales(data.sales);
       setDailySummary(data.dailySummary);
       setDailySummaryDate(data.businessDate);
@@ -169,6 +179,7 @@ export default function Home() {
         setSubscription(cached.subscription || null);
         setSubscriptionNotifications(cached.subscriptionNotifications || []);
         setMenu(cached.menu || []);
+        setPaymentModes(cached.paymentModes || PAYMENT_MODES);
         setSales([...mergedSales.values()].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 8));
         setDailySummary(cached.businessDate === businessDate ? cached.dailySummary || emptyDailySummary() : emptyDailySummary());
         setDailySummaryDate(businessDate);
@@ -208,25 +219,26 @@ export default function Home() {
 
   const categories = ['All', ...new Set(menu.map((item) => item.category))];
   const visibleMenu = menu.filter((item) =>
-    (category === 'All' || item.category === category) &&
+    item.active !== false && (category === 'All' || item.category === category) &&
     item.name.toLowerCase().includes(search.toLowerCase())
   );
   const total = cart.reduce((sum, row) => sum + row.price * row.qty, 0);
   const todayKey = businessDate;
   const todaySales = sales.filter((sale) => getBusinessDate(sale.createdAt) === todayKey);
   const activeDailySummary = dailySummaryDate === businessDate ? dailySummary : null;
-  const paymentTotals = PAYMENT_MODES.map((payment) => ({
+  const paymentTotals = paymentModes.map((payment) => ({
     payment,
     amount: activeDailySummary?.[payment]?.amount ?? todaySales.filter((sale) => sale.paymentMode === payment).reduce((sum, sale) => sum + sale.total, 0),
     count: activeDailySummary?.[payment]?.count ?? todaySales.filter((sale) => sale.paymentMode === payment).length,
   }));
   const todayBillCount = activeDailySummary
-    ? PAYMENT_MODES.reduce((sum, payment) => sum + activeDailySummary[payment].count, 0)
+    ? paymentModes.reduce((sum, payment) => sum + (activeDailySummary[payment]?.count || 0), 0)
     : todaySales.length;
   const subscriptionDaysRemaining = daysUntilExpiry(subscription?.ends_at);
   const subscriptionExpired = Boolean(subscription && (subscription.status !== 'active' || subscriptionDaysRemaining < 0));
 
   const addItem = (item, plate) => {
+    if (item.active === false || subscriptionExpired) return;
     const price = plate === 'Half' ? item.halfPrice : item.fullPrice;
     const cartId = `${item.id}-${plate}`;
     setCart((current) => {

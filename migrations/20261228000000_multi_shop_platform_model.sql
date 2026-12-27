@@ -50,7 +50,10 @@ as $$
       and sub.status = 'active'
       and sub.payment_status <> 'cancelled'
       and ((now() at time zone 'Asia/Kolkata')::date) >= sub.starts_at
-      and ((now() at time zone 'Asia/Kolkata')::date) <= sub.ends_at + sub.grace_days
+      and (
+        (sub.payment_status = 'trial' and ((now() at time zone 'Asia/Kolkata')::date) <= coalesce(sub.trial_ends_at, sub.ends_at))
+        or (sub.payment_status <> 'trial' and ((now() at time zone 'Asia/Kolkata')::date) <= sub.ends_at + sub.grace_days)
+      )
       and (m.role = 'owner' or coalesce((m.permissions ->> required_permission)::boolean, false))
   );
 $$;
@@ -76,7 +79,10 @@ as $$
       and sub.status = 'active'
       and sub.payment_status <> 'cancelled'
       and ((now() at time zone 'Asia/Kolkata')::date) >= sub.starts_at
-      and ((now() at time zone 'Asia/Kolkata')::date) <= sub.ends_at + sub.grace_days
+      and (
+        (sub.payment_status = 'trial' and ((now() at time zone 'Asia/Kolkata')::date) <= coalesce(sub.trial_ends_at, sub.ends_at))
+        or (sub.payment_status <> 'trial' and ((now() at time zone 'Asia/Kolkata')::date) <= sub.ends_at + sub.grace_days)
+      )
   );
 $$;
 revoke all on function public.can_use_shop_pos(uuid) from public;

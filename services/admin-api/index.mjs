@@ -21,7 +21,7 @@ const json = (statusCode, body, event) => {
   const origins = (process.env.ALLOWED_ORIGINS || 'https://manoj-s-d.github.io').split(',').map((value) => value.trim()).filter(Boolean);
   const requestedOrigin = event?.headers?.origin || event?.headers?.Origin || '';
   const allowOrigin = origins.includes(requestedOrigin) ? requestedOrigin : origins[0];
-  return { statusCode, headers: { 'content-type': 'application/json', 'access-control-allow-origin': allowOrigin, 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS' }, body: JSON.stringify(body) };
+  return { statusCode, headers: { 'content-type': 'application/json', 'access-control-allow-origin': allowOrigin, 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS' }, body: JSON.stringify(body) };
 };
 const dataOrThrow = (result, message) => {
   if (result?.error) throw new Error(result.error.message || message);
@@ -54,7 +54,7 @@ const SHOP_PERMISSION_KEYS = new Set(['manage_menu', 'create_orders', 'manage_or
 
 async function requireShopPermission(event, shopId, permission) {
   const authorization = event.headers?.authorization || event.headers?.Authorization || '';
-  const token = authorization.match(/^Bearer\\s+(.+)$/i)?.[1];
+  const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token) throw Object.assign(new Error('Sign in to continue.'), { statusCode: 401 });
   const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
   const client = createClient(backendUrl, publishableKey, { webTokenProvider: () => token });
@@ -347,7 +347,6 @@ export const handler = async (event) => {
   if (event.requestContext?.http?.method === 'OPTIONS') return json(204, {}, event);
   try {
     if (event.source === 'aws.events' && event['detail-type'] === 'Scheduled Event') return json(200, await sendReminderEmails(), event);
-    const admin = await requireAdmin(event);
     const method = event.requestContext?.http?.method || event.httpMethod;
     const path = event.rawPath || event.path || '';
     const body = () => JSON.parse(event.body || '{}');

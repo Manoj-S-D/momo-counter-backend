@@ -243,8 +243,9 @@ export default function Home() {
   const canManagePaymentModes = can('manage_payment_modes');
   const canViewReports = can('view_reports');
   const canPrint = can('print_receipts');
-  const subscriptionDaysRemaining = daysUntilExpiry(subscription?.ends_at);
-  const subscriptionExpired = Boolean(subscription && (subscription.status !== 'active' || subscription.payment_status === 'cancelled' || subscriptionDaysRemaining < -Number(subscription.grace_days || 0)));
+  const subscriptionAccessEnd = subscription?.payment_status === 'trial' ? subscription.trial_ends_at || subscription.ends_at : subscription?.ends_at;
+  const subscriptionDaysRemaining = daysUntilExpiry(subscriptionAccessEnd);
+  const subscriptionExpired = Boolean(subscription && (subscription.status !== 'active' || subscription.payment_status === 'cancelled' || (subscription.payment_status === 'trial' ? subscriptionDaysRemaining < 0 : subscriptionDaysRemaining < -Number(subscription.grace_days || 0))));
 
   const addItem = (item, plate) => {
     if (item.active === false || subscriptionExpired) return;
@@ -600,7 +601,7 @@ export default function Home() {
 
       {cloud && subscription && (
         <section className={'flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ' + (subscriptionExpired || subscriptionDaysRemaining <= 7 ? 'border-warning/40 bg-warning/10' : 'border-border bg-card')}>
-          <div className="flex items-start gap-3"><ApperIcon name={subscriptionExpired ? 'CircleAlert' : 'CalendarClock'} size={19} className={'mt-0.5 ' + (subscriptionExpired || subscriptionDaysRemaining <= 7 ? 'text-warning' : 'text-muted-foreground')} /><div><p className="font-semibold">{subscriptionExpired ? 'Subscription expired' : 'Plan: ' + subscription.plan + ' · ' + (subscriptionDaysRemaining === 0 ? 'Ends today' : subscriptionDaysRemaining + ' day' + (subscriptionDaysRemaining === 1 ? '' : 's') + ' remaining')}</p><p className="mt-0.5 text-sm text-muted-foreground">{subscriptionExpired ? 'Ended ' + subscription.ends_at + '. Contact the POS administrator to renew access.' : 'Renewal date: ' + subscription.ends_at}</p></div></div>
+          <div className="flex items-start gap-3"><ApperIcon name={subscriptionExpired ? 'CircleAlert' : 'CalendarClock'} size={19} className={'mt-0.5 ' + (subscriptionExpired || subscriptionDaysRemaining <= 7 ? 'text-warning' : 'text-muted-foreground')} /><div><p className="font-semibold">{subscriptionExpired ? 'Subscription expired' : '(subscription.payment_status === 'trial' ? 'Trial: ' : 'Plan: ') + subscription.plan + ' · ' + (subscriptionDaysRemaining === 0 ? 'Ends today' : subscriptionDaysRemaining + ' day' + (subscriptionDaysRemaining === 1 ? '' : 's') + ' remaining')}</p><p className="mt-0.5 text-sm text-muted-foreground">{subscriptionExpired ? 'Ended ' + subscription.ends_at + '. Contact the POS administrator to renew access.' : (subscription.payment_status === 'trial' ? 'Trial ends: ' + (subscription.trial_ends_at || subscription.ends_at) : 'Renewal date: ' + subscription.ends_at)}</p></div></div>
           {subscription.upgrade_url ? <a href={subscription.upgrade_url} target="_blank" rel="noreferrer" className="flex min-h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground"><ApperIcon name="ArrowUpRight" size={16} />Upgrade plan</a> : <span className="text-xs text-muted-foreground">For renewal or upgrade, contact your POS administrator.</span>}
         </section>
       )}

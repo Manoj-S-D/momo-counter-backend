@@ -36,7 +36,8 @@ async function requireAdmin(event) {
   const result = await client.from('platform_admins').select('user_id').limit(1);
   if (result.error) throw new Error(result.error.message || 'Could not verify admin access.');
   if (!result.data?.length) throw Object.assign(new Error('Admin access required.'), { statusCode: 403 });
-  return { token, client };
+  const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+  return { token, client, userId: claims.sub };
 }
 
 async function listUsersById() {
@@ -50,29 +51,125 @@ async function listUsersById() {
 }
 
 async function listShops() {
-  const shops = dataOrThrow(await elevated.from('shops').select('id,name,owner_user_id,created_at').order('created_at', { ascending: false }), 'Could not load shops.') || [];
-  const subscriptions = dataOrThrow(await elevated.from('subscriptions').select('shop_id,plan,status,starts_at,ends_at,upgrade_url,service_email_consent_at,updated_at'), 'Could not load subscriptions.') || [];
+  const shops = dataOrThrow(await elevated.from('shops').select('id,name,owner_user_id,created_at,account_status,closed_at').order('created_at', { ascending: false }), 'Could not load shops.') || [];
+  const subscriptions = dataOrThrow(await elevated.from('subscriptions').select('shop_id,plan,status,starts_at,ends_at,upgrade_url,service_email_consent_at,updated_at,fee_amount,currency,billing_interval,payment_status,grace_days,trial_ends_at'), 'Could not load subscriptions.') || [];
   const userMap = await listUsersById();
   const subscriptionMap = new Map(subscriptions.map((subscription) => [subscription.shop_id, subscription]));
   return shops.map((shop) => ({ ...shop, owner: userMap.get(shop.owner_user_id) || null, subscription: subscriptionMap.get(shop.id) || null }));
 }
 
-async function createShopAccount(body) {
+async function listSubscriptionPayments(shopId) {
+  let query = elevated.from('subscription_payments').select('id,shop_id,amount,currency,paid_at,period_start,period_end,payment_method,reference,notes,recorded_by_user_id,created_at').order('paid_at', { ascending: false }).limit(500);
+  if (shopId) query = query.eq('shop_id', shopId);
+  return dataOrThrow(await query, 'Could not load subscription payments.') || [];
+}
+
+async function writeAudit(actorUserId, shopId, action, details = {}) {
+  dataOrThrow(await elevated.from('platform_audit_log').insert({
+    actor_user_id: actorUserId || null, shop_id: shopId || null, action,
+    details: JSON.parse(JSON.stringify(details)),
+  }), 'Could not save platform audit record.');
+}
+
+async function getPlatformSummary() {
+  const shops = await listShops();
+  const payments = await listSubscriptionPayments();
+  const today = indiaDate();
+  return { totals: {
+    shops: shops.length,
+    activeShops: shops.filter((shop) => shop.account_status === 'active' && !shop.owner?.banned).length,
+    pendingApproval: shops.filter((shop) => shop.account_status === 'pending_approval').length,
+    suspended: shops.filter((shop) => shop.account_status === 'suspended' || shop.subscription?.status === 'suspended').length,
+    due: shops.filter((shop) => ['due', 'overdue'].includes(shop.subscription?.payment_status)).length,
+    expired: shops.filter((shop) => shop.subscription && shop.subscription.ends_at < today).length,
+    paymentsReceived: payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0),
+    currency: 'INR',
+  } };
+}
+
+async function listPlans() {
+  return dataOrThrow(await elevated.from('subscription_plans').select('*').order('fee_amount'), 'Could not load subscription plans.') || [];
+}
+
+async function savePlan(body, planId, actorUserId) {
+  const name = String(body.name || '').trim();
+  const feeAmount = Number(body.feeAmount);
+  const billingInterval = String(body.billingInterval || 'monthly');
+  const trialDays = Number(body.trialDays || 0);
+  const graceDays = Number(body.graceDays || 0);
+  if (!name || !Number.isFinite(feeAmount) || feeAmount < 0 || !['monthly', 'annual', 'custom'].includes(billingInterval) || !Number.isInteger(trialDays) || trialDays < 0 || trialDays > 365 || !Number.isInteger(graceDays) || graceDays < 0 || graceDays > 90) {
+    throw Object.assign(new Error('Enter a valid plan name, fee, interval, trial, and grace period.'), { statusCode: 400 });
+  }
+  const row = { name, fee_amount: feeAmount, currency: String(body.currency || 'INR').toUpperCase(), billing_interval: billingInterval, trial_days: trialDays, grace_days: graceDays, active: body.active !== false, terms: String(body.terms || '').trim(), updated_at: new Date().toISOString() };
+  const saved = dataOrThrow(await elevated.from('subscription_plans').upsert(planId ? { id: planId, ...row } : row, { onConflict: planId ? 'id' : 'name' }).select('*').single(), 'Could not save plan.');
+  await writeAudit(actorUserId, null, planId ? 'subscription_plan_updated' : 'subscription_plan_created', { planId: saved.id, name: saved.name, feeAmount: saved.fee_amount });
+  return saved;
+}
+
+async function recordSubscriptionPayment(shopId, body, actorUserId) {
+  const shop = (await listShops()).find((row) => row.id === shopId);
+  if (!shop) throw Object.assign(new Error('Shop not found.'), { statusCode: 404 });
+  const amount = Number(body.amount);
+  if (!Number.isFinite(amount) || amount <= 0) throw Object.assign(new Error('Payment amount must be greater than zero.'), { statusCode: 400 });
+  const payment = dataOrThrow(await elevated.from('subscription_payments').insert({
+    shop_id: shopId, amount, currency: String(body.currency || shop.subscription?.currency || 'INR').toUpperCase(),
+    paid_at: body.paidAt || new Date().toISOString(), period_start: body.periodStart || null, period_end: body.periodEnd || null,
+    payment_method: String(body.paymentMethod || 'manual').trim(), reference: String(body.reference || '').trim() || null,
+    notes: String(body.notes || '').trim(), recorded_by_user_id: actorUserId,
+  }).select('*').single(), 'Could not record payment.');
+  const subUpdate = { shop_id: shopId, plan: shop.subscription?.plan || 'Basic', status: 'active', starts_at: body.periodStart || shop.subscription?.starts_at || indiaDate(), ends_at: body.periodEnd || shop.subscription?.ends_at || indiaDate(), upgrade_url: shop.subscription?.upgrade_url || null, service_email_consent_at: shop.subscription?.service_email_consent_at || null, fee_amount: shop.subscription?.fee_amount ?? amount, currency: payment.currency, billing_interval: shop.subscription?.billing_interval || 'monthly', payment_status: 'paid', grace_days: shop.subscription?.grace_days ?? 3, trial_ends_at: null, updated_at: new Date().toISOString() };
+  dataOrThrow(await elevated.from('subscriptions').upsert(subUpdate, { onConflict: 'shop_id' }), 'Payment recorded, but subscription could not be renewed.');
+  if (shop.account_status !== 'closed') {
+    dataOrThrow(await elevated.from('shops').update({ account_status: 'active' }).eq('id', shopId), 'Payment recorded, but shop could not be reactivated.');
+    await adminAuth.unbanUser({ userId: shop.owner_user_id });
+  }
+  await writeAudit(actorUserId, shopId, 'subscription_payment_recorded', { paymentId: payment.id, amount, currency: payment.currency, periodEnd: payment.period_end });
+  return payment;
+}
+
+async function sendPlatformNotification(body, actorUserId) {
+  const kind = String(body.kind || 'service');
+  const title = String(body.title || '').trim();
+  const message = String(body.message || '').trim();
+  if (!['service', 'offer'].includes(kind) || !title || !message) throw Object.assign(new Error('Enter a title, message, and valid notification type.'), { statusCode: 400 });
+  const shops = await listShops();
+  const requested = Array.isArray(body.shopIds) ? [...new Set(body.shopIds.map(String))] : [];
+  const recipients = body.all === true ? shops.filter((shop) => shop.account_status === 'active') : shops.filter((shop) => requested.includes(shop.id) && shop.account_status === 'active');
+  if (!recipients.length) throw Object.assign(new Error('Select at least one active shop.'), { statusCode: 400 });
+  const broadcastId = crypto.randomUUID();
+  const rows = recipients.map((shop) => ({ broadcast_id: broadcastId, shop_id: shop.id, kind, title, message, created_by_user_id: actorUserId }));
+  dataOrThrow(await elevated.from('platform_notifications').insert(rows), 'Could not send notification.');
+  await writeAudit(actorUserId, null, 'platform_notification_sent', { broadcastId, kind, recipientShopIds: recipients.map((shop) => shop.id) });
+  return { broadcastId, recipientCount: recipients.length };
+}
+
+async function createShopAccount(body, actorUserId) {
   const email = String(body.email || '').trim().toLowerCase();
   const name = String(body.name || '').trim();
   const shopName = String(body.shopName || '').trim();
   const password = String(body.password || '');
   const endsAt = String(body.endsAt || '');
-  if (!email || !name || !shopName || password.length < 8 || !/^\d{4}-\d{2}-\d{2}$/.test(endsAt) || body.serviceEmailConsent !== true) {
-    throw Object.assign(new Error('Enter the customer, shop, password (at least 8 characters), subscription end date, and confirm the customer agreed to service emails.'), { statusCode: 400 });
+  const accountStatus = String(body.accountStatus || 'active');
+  const paymentStatus = String(body.paymentStatus || 'trial');
+  const feeAmount = Number(body.feeAmount ?? 499);
+  if (!email || !name || !shopName || password.length < 8 || !/^\\d{4}-\\d{2}-\\d{2}$/.test(endsAt) || body.serviceEmailConsent !== true || !['active', 'pending_approval'].includes(accountStatus) || !['paid', 'due', 'trial'].includes(paymentStatus) || !Number.isFinite(feeAmount) || feeAmount < 0) {
+    throw Object.assign(new Error('Enter valid customer and shop details, subscription, password, and customer email consent.'), { statusCode: 400 });
   }
   const created = dataOrThrow(await adminAuth.createUser({ email, password, name }), 'Could not create the customer account.');
   const user = created.user;
   if (!user?.id) throw new Error('Account was created but its user ID was not returned.');
   try {
-    const shop = dataOrThrow(await elevated.from('shops').insert({ name: shopName, owner_user_id: user.id }).select('id,name,owner_user_id,created_at').single(), 'Could not create the shop record.');
-    dataOrThrow(await elevated.from('shop_memberships').insert({ shop_id: shop.id, user_id: user.id, role: 'owner' }), 'Could not link the customer to the shop.');
-    const subscription = dataOrThrow(await elevated.from('subscriptions').insert({ shop_id: shop.id, plan: String(body.plan || 'Basic').trim() || 'Basic', status: 'active', starts_at: indiaDate(), ends_at: endsAt, upgrade_url: body.upgradeUrl || null, service_email_consent_at: new Date().toISOString() }).select('*').single(), 'Could not save the subscription.');
+    const shop = dataOrThrow(await elevated.from('shops').insert({ name: shopName, owner_user_id: user.id, account_status: accountStatus }).select('id,name,owner_user_id,created_at,account_status').single(), 'Could not create the shop record.');
+    dataOrThrow(await elevated.from('shop_memberships').insert({ shop_id: shop.id, user_id: user.id, role: 'owner', permissions: {} }), 'Could not link the customer to the shop.');
+    const subscription = dataOrThrow(await elevated.from('subscriptions').insert({
+      shop_id: shop.id, plan: String(body.plan || 'Basic').trim() || 'Basic', status: 'active',
+      starts_at: body.startsAt || indiaDate(), ends_at: endsAt, upgrade_url: body.upgradeUrl || null,
+      service_email_consent_at: new Date().toISOString(), payment_status: paymentStatus, fee_amount: feeAmount,
+      currency: String(body.currency || 'INR').toUpperCase(), billing_interval: body.billingInterval || 'monthly',
+      grace_days: Number(body.graceDays ?? 3),
+    }).select('*').single(), 'Could not save the subscription.');
+    if (accountStatus !== 'active') await adminAuth.banUser({ userId: user.id, reason: 'Shop pending platform approval.' });
+    await writeAudit(actorUserId, shop.id, 'shop_created', { shopName, accountStatus, plan: subscription.plan, feeAmount, paymentStatus });
     return { ...shop, owner: user, subscription };
   } catch (error) {
     await adminAuth.deleteUser({ userId: user.id }).catch(() => {});
@@ -80,7 +177,7 @@ async function createShopAccount(body) {
   }
 }
 
-async function updateShop(shopId, body) {
+async function updateShop(shopId, body, actorUserId) {
   const current = (await listShops()).find((row) => row.id === shopId);
   if (!current) throw Object.assign(new Error('Shop not found.'), { statusCode: 404 });
   const next = {
@@ -89,19 +186,27 @@ async function updateShop(shopId, body) {
     starts_at: String(body.startsAt ?? current.subscription?.starts_at ?? indiaDate()),
     ends_at: String(body.endsAt ?? current.subscription?.ends_at ?? ''),
     upgrade_url: body.upgradeUrl === undefined ? current.subscription?.upgrade_url ?? null : body.upgradeUrl || null,
-    service_email_consent_at: body.serviceEmailConsent === undefined
-      ? current.subscription?.service_email_consent_at ?? null
-      : body.serviceEmailConsent === true
-        ? current.subscription?.service_email_consent_at || new Date().toISOString()
-        : null,
+    service_email_consent_at: body.serviceEmailConsent === undefined ? current.subscription?.service_email_consent_at ?? null : body.serviceEmailConsent === true ? current.subscription?.service_email_consent_at || new Date().toISOString() : null,
+    fee_amount: Number(body.feeAmount ?? current.subscription?.fee_amount ?? 499),
+    currency: String(body.currency ?? current.subscription?.currency ?? 'INR').toUpperCase(),
+    billing_interval: String(body.billingInterval ?? current.subscription?.billing_interval ?? 'monthly'),
+    payment_status: String(body.paymentStatus ?? current.subscription?.payment_status ?? 'untracked'),
+    grace_days: Number(body.graceDays ?? current.subscription?.grace_days ?? 3),
+    trial_ends_at: body.trialEndsAt === undefined ? current.subscription?.trial_ends_at ?? null : body.trialEndsAt || null,
     updated_at: new Date().toISOString(),
   };
-  if (!['active', 'suspended', 'expired'].includes(next.status) || !next.ends_at || !next.plan) throw Object.assign(new Error('Check the plan, status, and subscription dates.'), { statusCode: 400 });
+  const accountStatus = String(body.accountStatus ?? current.account_status ?? 'active');
+  if (!['active', 'suspended', 'expired'].includes(next.status) || !['paid', 'due', 'overdue', 'trial', 'cancelled', 'untracked'].includes(next.payment_status) || !['active', 'pending_approval', 'suspended', 'closed'].includes(accountStatus) || !next.ends_at || !next.plan || !Number.isFinite(next.fee_amount) || next.fee_amount < 0 || !Number.isInteger(next.grace_days) || next.grace_days < 0 || next.grace_days > 90) {
+    throw Object.assign(new Error('Check shop status, plan, payment status, fee, and subscription dates.'), { statusCode: 400 });
+  }
   const saved = dataOrThrow(await elevated.from('subscriptions').upsert({ shop_id: shopId, ...next }, { onConflict: 'shop_id' }).select('*').single(), 'Could not update the subscription.');
-  const ownerId = current.owner_user_id;
-  if (next.status === 'suspended') dataOrThrow(await adminAuth.banUser({ userId: ownerId, reason: 'Account suspended by platform administrator.' }), 'Subscription saved, but account suspension failed.');
-  if (next.status === 'active') dataOrThrow(await adminAuth.unbanUser({ userId: ownerId }), 'Subscription saved, but account activation failed.');
-  return { ...current, subscription: saved };
+  dataOrThrow(await elevated.from('shops').update({ account_status: accountStatus, closed_at: accountStatus === 'closed' ? new Date().toISOString() : null }).eq('id', shopId), 'Subscription saved, but shop status failed.');
+  const withinGrace = Date.parse(`${next.ends_at}T00:00:00Z`) + next.grace_days * 86400000 >= Date.parse(`${indiaDate()}T00:00:00Z`);
+  const accessAllowed = accountStatus === 'active' && next.status === 'active' && next.payment_status !== 'cancelled' && withinGrace;
+  if (accessAllowed) await adminAuth.unbanUser({ userId: current.owner_user_id });
+  else await adminAuth.banUser({ userId: current.owner_user_id, reason: 'Shop subscription or account status requires POS access to be disabled.' });
+  await writeAudit(actorUserId, shopId, 'shop_subscription_or_access_updated', { previous: { accountStatus: current.account_status, subscriptionStatus: current.subscription?.status, paymentStatus: current.subscription?.payment_status }, next: { accountStatus, subscriptionStatus: next.status, paymentStatus: next.payment_status, endsAt: next.ends_at, graceDays: next.grace_days } });
+  return { ...current, account_status: accountStatus, subscription: saved };
 }
 
 async function setUserActive(userId, active) {
@@ -159,20 +264,35 @@ async function sendReminderEmails() {
   return { sent: created.length };
 }
 
+async function listAudit() {
+  return dataOrThrow(await elevated.from('platform_audit_log').select('id,actor_user_id,shop_id,action,details,created_at').order('created_at', { ascending: false }).limit(200), 'Could not load audit history.') || [];
+}
+
 export const handler = async (event) => {
   if (event.requestContext?.http?.method === 'OPTIONS') return json(204, {}, event);
   try {
     if (event.source === 'aws.events' && event['detail-type'] === 'Scheduled Event') return json(200, await sendReminderEmails(), event);
-    await requireAdmin(event);
+    const admin = await requireAdmin(event);
     const method = event.requestContext?.http?.method || event.httpMethod;
     const path = event.rawPath || event.path || '';
     if (method === 'GET' && path.endsWith('/admin/shops')) return json(200, { shops: await listShops() }, event);
-    if (method === 'POST' && path.endsWith('/admin/shops')) return json(201, { shop: await createShopAccount(JSON.parse(event.body || '{}')) }, event);
-    const shopMatch = path.match(/\/admin\/shops\/([^/]+)$/);
-    if (method === 'PATCH' && shopMatch) return json(200, { shop: await updateShop(decodeURIComponent(shopMatch[1]), JSON.parse(event.body || '{}')) }, event);
-    const userMatch = path.match(/\/admin\/users\/([^/]+)\/activation$/);
+    if (method === 'GET' && path.endsWith('/admin/summary')) return json(200, await getPlatformSummary(), event);
+    if (method === 'GET' && path.endsWith('/admin/plans')) return json(200, { plans: await listPlans() }, event);
+    if (method === 'POST' && path.endsWith('/admin/plans')) return json(201, { plan: await savePlan(JSON.parse(event.body || '{}'), null, admin.userId) }, event);
+    if (method === 'POST' && path.endsWith('/admin/notifications')) return json(201, await sendPlatformNotification(JSON.parse(event.body || '{}'), admin.userId), event);
+    if (method === 'GET' && path.endsWith('/admin/audit')) return json(200, { entries: await listAudit() }, event);
+    if (method === 'POST' && path.endsWith('/admin/shops')) return json(201, { shop: await createShopAccount(JSON.parse(event.body || '{}'), admin.userId) }, event);
+    const paymentListMatch = path.match(/\\/admin\\/shops\\/([^/]+)\\/payments$/);
+    if (method === 'GET' && paymentListMatch) return json(200, { payments: await listSubscriptionPayments(decodeURIComponent(paymentListMatch[1])) }, event);
+    if (method === 'POST' && paymentListMatch) return json(201, { payment: await recordSubscriptionPayment(decodeURIComponent(paymentListMatch[1]), JSON.parse(event.body || '{}'), admin.userId) }, event);
+    const planMatch = path.match(/\\/admin\\/plans\\/([^/]+)$/);
+    if (method === 'PATCH' && planMatch) return json(200, { plan: await savePlan(JSON.parse(event.body || '{}'), decodeURIComponent(planMatch[1]), admin.userId) }, event);
+    const shopMatch = path.match(/\\/admin\\/shops\\/([^/]+)$/);
+    if (method === 'PATCH' && shopMatch) return json(200, { shop: await updateShop(decodeURIComponent(shopMatch[1]), JSON.parse(event.body || '{}'), admin.userId) }, event);
+    const userMatch = path.match(/\\/admin\\/users\\/([^/]+)\\/activation$/);
     if (method === 'PATCH' && userMatch) {
       const body = JSON.parse(event.body || '{}');
+      await writeAudit(admin.userId, null, body.active ? 'user_access_restored' : 'user_access_suspended', { userId: decodeURIComponent(userMatch[1]) });
       return json(200, { user: await setUserActive(decodeURIComponent(userMatch[1]), body.active === true) }, event);
     }
     return json(404, { error: 'Route not found.' }, event);

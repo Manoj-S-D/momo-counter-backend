@@ -159,12 +159,12 @@ export async function loadShopData(shopId, pendingBills = []) {
   const sales = [...recentSales, ...pendingToday]
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
     .slice(0, 8);
-  let dailySummary = dailySummaryFromRows(unwrap(summaryResult, 'Could not load today\'s sales totals') || []);
+  let dailySummary = dailySummaryFromRows(unwrap(summaryResult, 'Could not load today\'s sales totals') || [], paymentModes);
   for (const bill of pendingToday) dailySummary = addSaleToDailySummary(dailySummary, bill, paymentModes);
   return {
     menu: unwrap(menuResult, 'Could not load menu').map(menuFromRow),
     sales,
-    dailySummary: dailySummary || emptyDailySummary(),
+    dailySummary: dailySummary || emptyDailySummary(paymentModes),
     businessDate: date,
     paymentModes,
   };

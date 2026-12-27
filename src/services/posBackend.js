@@ -54,16 +54,21 @@ export async function getShopSubscription(shopId) {
 export async function getSubscriptionNotifications(shopId) {
   if (!shopId) return [];
   const backend = getPosBackend();
-  return unwrap(
+  const legacy = unwrap(
     await backend.from('subscription_notifications').select('id,title,message,due_at,read_at').eq('shop_id', shopId).order('due_at', { ascending: false }).limit(20),
-    'Could not load notifications',
+    'Could not load subscription reminders',
   ) || [];
+  const platformResult = await backend.from('platform_notifications').select('id,title,message,created_at,read_at,kind').eq('shop_id', shopId).order('created_at', { ascending: false }).limit(20);
+  const platform = platformResult.error ? [] : (platformResult.data || []).map((row) => ({ ...row, due_at: row.created_at, notificationType: 'platform' }));
+  return [...legacy.map((row) => ({ ...row, notificationType: 'subscription' })), ...platform]
+    .sort((a, b) => new Date(b.due_at) - new Date(a.due_at)).slice(0, 20);
 }
 
-export async function markSubscriptionNotificationRead(notificationId) {
+export async function markSubscriptionNotificationRead(notificationId, notificationType = 'subscription') {
   const backend = getPosBackend();
+  const table = notificationType === 'platform' ? 'platform_notifications' : 'subscription_notifications';
   unwrap(
-    await backend.from('subscription_notifications').update({ read_at: new Date().toISOString() }).eq('id', notificationId),
+    await backend.from(table).update({ read_at: new Date().toISOString() }).eq('id', notificationId),
     'Could not mark notification as read',
   );
 }
@@ -93,10 +98,9 @@ export async function signOut() {
 
 export async function findMyShop() {
   const backend = getPosBackend();
-  const memberships = unwrap(
-    await backend.from('shop_memberships').select('shop_id, role, permissions').order('created_at'),
-    'Could not load your shop access',
-  ) || [];
+  let membershipResult = await backend.from('shop_memberships').select('shop_id, role, permissions').order('created_at');
+  if (membershipResult.error) membershipResult = await backend.from('shop_memberships').select('shop_id, role').order('created_at');
+  const memberships = unwrap(membershipResult, 'Could not load your shop access') || [];
   if (!memberships.length) return null;
   const shop = unwrap(
     await backend.from('shops').select('id, name').eq('id', memberships[0].shop_id).single(),

@@ -368,7 +368,7 @@ export default function Home() {
       `<tr><td>${escapeHtml(item.name)} — ${escapeHtml(item.plate)} × ${escapeHtml(item.qty)}</td><td class="amount">₹${escapeHtml(item.price * item.qty)}</td></tr>`
     ).join('');
     const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bill ${escapeHtml(sale.billNumber)}</title><style>
-      @page{size:${width}mm auto;margin:0}
+      @page{size:${width}mm 200mm;margin:0}
       *{box-sizing:border-box}
       html,body{margin:0;padding:0;width:${width}mm}
       body{font:12px/1.35 Arial,sans-serif;color:#222;padding:3mm}

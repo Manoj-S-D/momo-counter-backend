@@ -270,52 +270,64 @@ export default function Home() {
     if (!cart.length || savingSale || subscriptionExpired) return;
     setSavingSale(true);
     try {
-      const bill = {
-        id: crypto.randomUUID(),
-        billNumber: cloud && shop
-          ? `${getBusinessDate().replaceAll('-', '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
-          : getBillNumber(sales),
-        createdAt: new Date().toISOString(),
-        customer: customer.trim() || 'Walk-in customer',
-        paymentMode: mode,
-        items: cart.map(({ name, plate, price, qty }) => ({ name, plate, price, qty })),
-        total,
-      };
+      const items = cart.map(({ id, name, plate, price, qty }) => ({ menuItemId: id || undefined, name, plate, price, qty }));
+      const bill = editingOrder
+        ? { ...editingOrder, createdAt: editingOrder.createdAt, customer: customer.trim() || 'Walk-in customer', paymentMode: mode, items, total, orderStatus: 'confirmed' }
+        : {
+            id: crypto.randomUUID(),
+            billNumber: cloud && shop
+              ? `${getBusinessDate().replaceAll('-', '')}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+              : getBillNumber(sales),
+            createdAt: new Date().toISOString(),
+            customer: customer.trim() || 'Walk-in customer',
+            paymentMode: mode,
+            items,
+            total,
+            orderStatus: 'confirmed',
+          };
       if (cloud && shop && session) {
         try {
-          const saved = await saveCloudSale(shop.id, session.user.id, bill);
-          const nextSales = [saved, ...sales.filter((row) => row.id !== saved.id)].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 8);
-          const nextSummary = addSaleToDailySummary(dailySummaryDate === businessDate ? dailySummary || emptyDailySummary() : emptyDailySummary(), saved);
+          const saved = editingOrder
+            ? await updateCloudSale(shop.id, bill)
+            : await saveCloudSale(shop.id, session.user.id, bill);
+          const nextSales = [saved, ...sales.filter((row) => row.id !== saved.id)].sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt)).slice(0, 8);
+          let nextSummary = dailySummaryDate === businessDate ? dailySummary || emptyDailySummary(paymentModes) : emptyDailySummary(paymentModes);
+          if (editingOrder && getBusinessDate(editingOrder.createdAt) === businessDate) {
+            const previous = nextSummary[editingOrder.paymentMode] || { amount: 0, count: 0 };
+            nextSummary = { ...nextSummary, [editingOrder.paymentMode]: { amount: Math.max(0, previous.amount - Number(editingOrder.total || 0)), count: Math.max(0, previous.count - 1) } };
+          }
+          if (getBusinessDate(saved.createdAt) === businessDate) nextSummary = addSaleToDailySummary(nextSummary, saved, paymentModes);
           setSales(nextSales);
           setDailySummary(nextSummary);
           setDailySummaryDate(businessDate);
-          saveCloudCache(session.user.id, { shop, menu, sales: nextSales, dailySummary: nextSummary, businessDate });
-          setNotice(`Bill ${saved.billNumber} saved to ${shop.name}.`);
+          saveCloudCache(session.user.id, { shop, menu, sales: nextSales, dailySummary: nextSummary, businessDate, paymentModes });
+          setNotice(editingOrder ? `Bill ${saved.billNumber} updated.` : `Bill ${saved.billNumber} saved to ${shop.name}.`);
         } catch (error) {
-          if (!isNetworkFailure(error)) {
-            setNotice(`Ticket not saved: ${error.message || 'Please try again.'}`);
+          if (!isNetworkFailure(error) || editingOrder) {
+            setNotice(`Ticket ${editingOrder ? 'not updated' : 'not saved'}: ${error.message || 'Please try again.'}`);
             return;
           }
           const key = outboxKey(shop.id);
           let queued = [];
           try { queued = JSON.parse(localStorage.getItem(key) || '[]'); } catch { queued = []; }
           localStorage.setItem(key, JSON.stringify([...queued.filter((row) => row.id !== bill.id), bill]));
-          const nextSales = [bill, ...sales.filter((row) => row.id !== bill.id)].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 8);
-          const nextSummary = addSaleToDailySummary(dailySummaryDate === businessDate ? dailySummary || emptyDailySummary() : emptyDailySummary(), bill);
+          const nextSales = [bill, ...sales.filter((row) => row.id !== bill.id)].sort((x, y) => new Date(y.createdAt) - new Date(x.createdAt)).slice(0, 8);
+          const nextSummary = addSaleToDailySummary(dailySummaryDate === businessDate ? dailySummary || emptyDailySummary(paymentModes) : emptyDailySummary(paymentModes), bill, paymentModes);
           setSales(nextSales);
           setDailySummary(nextSummary);
           setDailySummaryDate(businessDate);
-          saveCloudCache(session.user.id, { shop, menu, sales: nextSales, dailySummary: nextSummary, businessDate });
+          saveCloudCache(session.user.id, { shop, menu, sales: nextSales, dailySummary: nextSummary, businessDate, paymentModes });
           setNotice(`Bill ${bill.billNumber} saved offline. It will sync when the connection returns.`);
         }
       } else {
-        const next = [bill, ...sales];
+        const next = editingOrder ? sales.map((row) => row.id === editingOrder.id ? bill : row) : [bill, ...sales];
         localStorage.setItem(salesKey, JSON.stringify(next));
         setSales(next);
-        setNotice(`Bill ${bill.billNumber} saved on this device.`);
+        setNotice(editingOrder ? `Bill ${bill.billNumber} updated on this device.` : `Bill ${bill.billNumber} saved on this device.`);
       }
       setCart([]);
       setCustomer('');
+      setEditingOrder(null);
       window.setTimeout(() => setNotice(''), 3500);
     } catch (error) {
       setNotice(`Bill not saved: ${error.message || 'Please try again.'}`);

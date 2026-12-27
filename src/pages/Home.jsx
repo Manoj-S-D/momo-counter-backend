@@ -236,7 +236,7 @@ export default function Home() {
   const todayBillCount = activeDailySummary
     ? paymentModes.reduce((sum, payment) => sum + (activeDailySummary[payment]?.count || 0), 0)
     : todaySales.length;
-  const can = (permission) => !cloud || shop?.role === 'owner' || Boolean(shop?.permissions?.[permission]);
+  const can = (permission) => !cloud || shop?.role === 'owner' || (shop?.role === 'admin' && !Object.keys(shop?.permissions || {}).length) || Boolean(shop?.permissions?.[permission]);
   const canCreateOrders = can('create_orders');
   const canManageOrders = can('manage_orders');
   const canManageMenu = can('manage_menu');

@@ -237,7 +237,7 @@ create policy "menu_admin_delete" on public.menu_items for delete to authenticat
 
 drop policy if exists "sales_members_read" on public.sales;
 create policy "sales_members_read" on public.sales for select to authenticated
-  using (public.has_shop_permission(shop_id, 'view_reports') or public.has_shop_permission(shop_id, 'create_orders'));
+  using (public.has_shop_permission(shop_id, 'view_reports') or public.has_shop_permission(shop_id, 'manage_orders') or (public.has_shop_permission(shop_id, 'print_receipts') and created_by_user_id = (select auth.uid())));
 drop policy if exists "sales_members_insert" on public.sales;
 create policy "sales_members_insert" on public.sales for insert to authenticated
   with check (
@@ -289,6 +289,18 @@ drop trigger if exists sales_validate_items_and_payment_mode on public.sales;
 create trigger sales_validate_items_and_payment_mode
 before insert or update of payment_mode, items on public.sales
 for each row execute function public.validate_sale_items_and_payment_mode();
+
+create or replace view public.sales_daily_summary with (security_invoker = true) as
+  select
+    shop_id,
+    (created_at at time zone 'Asia/Kolkata')::date as business_date,
+    payment_mode,
+    count(*)::bigint as bill_count,
+    sum(total)::numeric(12,2) as total
+  from public.sales
+  where order_status <> 'cancelled'
+  group by shop_id, (created_at at time zone 'Asia/Kolkata')::date, payment_mode;
+grant select on public.sales_daily_summary to authenticated;
 
 -- Seed payment choices for new shops created by the owner API via a trigger.
 create or replace function public.seed_shop_payment_modes()

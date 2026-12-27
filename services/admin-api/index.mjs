@@ -50,6 +50,76 @@ async function listUsersById() {
   return new Map(users.map((user) => [user.id, user]));
 }
 
+const SHOP_PERMISSION_KEYS = new Set(['manage_menu', 'create_orders', 'manage_orders', 'view_reports', 'print_receipts', 'manage_staff', 'manage_payment_modes', 'manage_profile']);
+
+async function requireShopPermission(event, shopId, permission) {
+  const authorization = event.headers?.authorization || event.headers?.Authorization || '';
+  const token = authorization.match(/^Bearer\\s+(.+)$/i)?.[1];
+  if (!token) throw Object.assign(new Error('Sign in to continue.'), { statusCode: 401 });
+  const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+  const client = createClient(backendUrl, publishableKey, { webTokenProvider: () => token });
+  const membership = dataOrThrow(await client.from('shop_memberships').select('id,role,permissions').eq('shop_id', shopId).eq('user_id', claims.sub).maybeSingle(), 'Could not verify shop access.');
+  if (!membership || (membership.role !== 'owner' && membership.permissions?.[permission] !== true)) {
+    throw Object.assign(new Error('This shop permission is required.'), { statusCode: 403 });
+  }
+  const shop = dataOrThrow(await client.from('shops').select('id,name,account_status').eq('id', shopId).single(), 'Could not load shop.');
+  const sub = dataOrThrow(await client.from('subscriptions').select('status,starts_at,ends_at,grace_days,payment_status').eq('shop_id', shopId).maybeSingle(), 'Could not load subscription.');
+  const today = indiaDate();
+  const allowed = shop.account_status === 'active' && sub?.status === 'active' && sub.payment_status !== 'cancelled'
+    && today >= sub.starts_at && Date.parse(`${today}T00:00:00Z`) <= Date.parse(`${sub.ends_at}T00:00:00Z`) + Number(sub.grace_days || 0) * 86400000;
+  if (!allowed) throw Object.assign(new Error('Shop POS access is disabled by account or subscription status.'), { statusCode: 403 });
+  return { client, userId: claims.sub, membership, shop };
+}
+
+function cleanStaffPermissions(value = {}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Object.assign(new Error('Staff permissions must be an object.'), { statusCode: 400 });
+  return Object.fromEntries([...SHOP_PERMISSION_KEYS].map((key) => [key, value[key] === true]));
+}
+
+async function listShopStaff(event, shopId) {
+  const { client } = await requireShopPermission(event, shopId, 'manage_staff');
+  const memberships = dataOrThrow(await client.from('shop_memberships').select('id,shop_id,user_id,role,permissions,created_at').eq('shop_id', shopId).order('created_at'), 'Could not load staff.') || [];
+  const users = await listUsersById();
+  return memberships.map((member) => ({ ...member, user: users.get(member.user_id) || null }));
+}
+
+async function createShopStaff(event, shopId, body) {
+  await requireShopPermission(event, shopId, 'manage_staff');
+  const email = String(body.email || '').trim().toLowerCase();
+  const name = String(body.name || '').trim();
+  const password = String(body.password || '');
+  const role = String(body.role || 'cashier');
+  if (!email || !name || password.length < 8 || !['admin', 'cashier'].includes(role)) throw Object.assign(new Error('Enter staff name, email, a password with at least 8 characters, and a valid role.'), { statusCode: 400 });
+  const userResult = dataOrThrow(await adminAuth.createUser({ email, name, password }), 'Could not create staff login.');
+  const permissions = cleanStaffPermissions(role === 'admin' ? { manage_menu: true, create_orders: true, manage_orders: true, view_reports: true, print_receipts: true, manage_staff: false, manage_payment_modes: false, manage_profile: false } : { create_orders: true, print_receipts: true });
+  try {
+    const member = dataOrThrow(await elevated.from('shop_memberships').insert({ shop_id: shopId, user_id: userResult.user.id, role, permissions }).select('id,shop_id,user_id,role,permissions,created_at').single(), 'Could not add staff to the shop.');
+    return { ...member, user: userResult.user };
+  } catch (error) {
+    await adminAuth.deleteUser({ userId: userResult.user.id }).catch(() => {});
+    throw error;
+  }
+}
+
+async function updateShopStaff(event, shopId, membershipId, body) {
+  await requireShopPermission(event, shopId, 'manage_staff');
+  const current = dataOrThrow(await elevated.from('shop_memberships').select('id,user_id,role').eq('id', membershipId).eq('shop_id', shopId).maybeSingle(), 'Could not verify staff account.');
+  if (!current || current.role === 'owner') throw Object.assign(new Error('That staff account cannot be changed.'), { statusCode: 404 });
+  const role = String(body.role || current.role);
+  if (!['admin', 'cashier'].includes(role)) throw Object.assign(new Error('Choose admin or cashier.'), { statusCode: 400 });
+  const permissions = cleanStaffPermissions(body.permissions || {});
+  if (permissions.manage_staff && role !== 'admin') throw Object.assign(new Error('Only shop admins may manage staff.'), { statusCode: 400 });
+  return dataOrThrow(await elevated.from('shop_memberships').update({ role, permissions }).eq('id', membershipId).eq('shop_id', shopId).select('id,shop_id,user_id,role,permissions,created_at').single(), 'Could not update staff permissions.');
+}
+
+async function removeShopStaff(event, shopId, membershipId) {
+  await requireShopPermission(event, shopId, 'manage_staff');
+  const current = dataOrThrow(await elevated.from('shop_memberships').select('id,user_id,role').eq('id', membershipId).eq('shop_id', shopId).maybeSingle(), 'Could not verify staff account.');
+  if (!current || current.role === 'owner') throw Object.assign(new Error('That staff account cannot be removed.'), { statusCode: 404 });
+  dataOrThrow(await elevated.from('shop_memberships').delete().eq('id', membershipId).eq('shop_id', shopId), 'Could not remove staff access.');
+  return { removed: true };
+}
+
 async function listShops() {
   const shops = dataOrThrow(await elevated.from('shops').select('id,name,owner_user_id,created_at,account_status,closed_at').order('created_at', { ascending: false }), 'Could not load shops.') || [];
   const subscriptions = dataOrThrow(await elevated.from('subscriptions').select('shop_id,plan,status,starts_at,ends_at,upgrade_url,service_email_consent_at,updated_at,fee_amount,currency,billing_interval,payment_status,grace_days,trial_ends_at'), 'Could not load subscriptions.') || [];
@@ -280,6 +350,17 @@ export const handler = async (event) => {
     const admin = await requireAdmin(event);
     const method = event.requestContext?.http?.method || event.httpMethod;
     const path = event.rawPath || event.path || '';
+    const body = () => JSON.parse(event.body || '{}');
+    const staffMatch = path.match(/^\\/shop\\/([^/]+)\\/staff(?:\\/([^/]+))?$/);
+    if (staffMatch) {
+      const shopId = decodeURIComponent(staffMatch[1]);
+      const membershipId = staffMatch[2] ? decodeURIComponent(staffMatch[2]) : null;
+      if (method === 'GET' && !membershipId) return json(200, { staff: await listShopStaff(event, shopId) }, event);
+      if (method === 'POST' && !membershipId) return json(201, { staff: await createShopStaff(event, shopId, body()) }, event);
+      if (method === 'PATCH' && membershipId) return json(200, { staff: await updateShopStaff(event, shopId, membershipId, body()) }, event);
+      if (method === 'DELETE' && membershipId) return json(200, await removeShopStaff(event, shopId, membershipId), event);
+    }
+    const admin = await requireAdmin(event);
     if (method === 'GET' && path.endsWith('/admin/shops')) return json(200, { shops: await listShops() }, event);
     if (method === 'GET' && path.endsWith('/admin/summary')) return json(200, await getPlatformSummary(), event);
     if (method === 'GET' && path.endsWith('/admin/plans')) return json(200, { plans: await listPlans() }, event);

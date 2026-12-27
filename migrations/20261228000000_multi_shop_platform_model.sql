@@ -49,8 +49,8 @@ as $$
       and s.account_status = 'active'
       and sub.status = 'active'
       and sub.payment_status <> 'cancelled'
-      and current_date >= sub.starts_at
-      and current_date <= sub.ends_at + sub.grace_days
+      and ((now() at time zone 'Asia/Kolkata')::date) >= sub.starts_at
+      and ((now() at time zone 'Asia/Kolkata')::date) <= sub.ends_at + sub.grace_days
       and (m.role = 'owner' or coalesce((m.permissions ->> required_permission)::boolean, false))
   );
 $$;
@@ -75,8 +75,8 @@ as $$
       and s.account_status = 'active'
       and sub.status = 'active'
       and sub.payment_status <> 'cancelled'
-      and current_date >= sub.starts_at
-      and current_date <= sub.ends_at + sub.grace_days
+      and ((now() at time zone 'Asia/Kolkata')::date) >= sub.starts_at
+      and ((now() at time zone 'Asia/Kolkata')::date) <= sub.ends_at + sub.grace_days
   );
 $$;
 revoke all on function public.can_use_shop_pos(uuid) from public;
@@ -201,9 +201,20 @@ grant select on public.platform_audit_log to authenticated;
 
 -- Shop details are visible to members of that tenant, but never to other shops.
 drop policy if exists "shop_member_read" on public.shops;
+drop policy if exists "shop_owner_read" on public.shops;
+drop policy if exists "shop_owner_update" on public.shops;
 create policy "shop_member_read" on public.shops for select to authenticated
-  using (exists (select 1 from public.shop_memberships m where m.shop_id = shops.id and m.user_id = (select auth.uid())));
--- Keep owner read policy for existing owner access.
+  using (
+    public.has_shop_permission(id, 'create_orders')
+    or public.has_shop_permission(id, 'manage_menu')
+    or public.has_shop_permission(id, 'view_reports')
+    or public.has_shop_permission(id, 'manage_staff')
+    or public.has_shop_permission(id, 'print_receipts')
+    or public.has_shop_permission(id, 'manage_profile')
+  );
+create policy "shop_owner_or_manager_update" on public.shops for update to authenticated
+  using (public.has_shop_permission(id, 'manage_profile'))
+  with check (public.has_shop_permission(id, 'manage_profile'));
 -- Membership managers can see the team in their own shop.
 drop policy if exists "members_manage_staff_read" on public.shop_memberships;
 create policy "members_manage_staff_read" on public.shop_memberships for select to authenticated

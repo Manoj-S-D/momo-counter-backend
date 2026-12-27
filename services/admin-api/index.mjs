@@ -17,6 +17,8 @@ const indiaDate = (date = new Date()) => {
   return fields.year + '-' + fields.month + '-' + fields.day;
 };
 
+const addDays = (date, days) => { const value = new Date(`${date}T00:00:00Z`); value.setUTCDate(value.getUTCDate() + Number(days)); return value.toISOString().slice(0, 10); };
+
 const subscriptionAccessAllowed = (sub, today = indiaDate()) => {
   if (!sub || sub.status !== 'active' || sub.payment_status === 'cancelled' || today < sub.starts_at) return false;
   const isTrial = sub.payment_status === 'trial';
@@ -232,9 +234,16 @@ async function createShopAccount(body, actorUserId) {
   const endsAt = String(body.endsAt || '');
   const accountStatus = String(body.accountStatus || 'active');
   const paymentStatus = String(body.paymentStatus || 'trial');
-  const feeAmount = Number(body.feeAmount ?? 499);
-  if (!email || !name || !shopName || password.length < 8 || !/^\\d{4}-\\d{2}-\\d{2}$/.test(endsAt) || body.serviceEmailConsent !== true || !['active', 'pending_approval'].includes(accountStatus) || !['paid', 'due', 'trial'].includes(paymentStatus) || !Number.isFinite(feeAmount) || feeAmount < 0) {
-    throw Object.assign(new Error('Enter valid customer and shop details, subscription, password, and customer email consent.'), { statusCode: 400 });
+  const planName = String(body.plan || 'Basic').trim() || 'Basic';
+  const configuredPlan = (await listPlans()).find((plan) => plan.name === planName && plan.active);
+  const feeAmount = Number(body.feeAmount ?? configuredPlan?.fee_amount ?? 499);
+  const startsAt = String(body.startsAt || indiaDate());
+  const graceDays = Number(body.graceDays ?? configuredPlan?.grace_days ?? 3);
+  const trialDays = Number(configuredPlan?.trial_days ?? 0);
+  const trialEndsAt = paymentStatus === 'trial' ? String(body.trialEndsAt || (trialDays ? addDays(startsAt, trialDays) : endsAt)) : null;
+  const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (!email || !name || !shopName || password.length < 8 || !validDate(endsAt) || !validDate(startsAt) || endsAt < startsAt || (trialEndsAt && (!validDate(trialEndsAt) || trialEndsAt < startsAt)) || body.serviceEmailConsent !== true || !['active', 'pending_approval'].includes(accountStatus) || !['paid', 'due', 'trial'].includes(paymentStatus) || !Number.isFinite(feeAmount) || feeAmount < 0 || !Number.isInteger(graceDays) || graceDays < 0 || graceDays > 90) {
+    throw Object.assign(new Error('Enter valid customer and shop details, subscription, password, dates, and email consent.'), { statusCode: 400 });
   }
   const created = dataOrThrow(await adminAuth.createUser({ email, password, name }), 'Could not create the customer account.');
   const user = created.user;
@@ -243,11 +252,11 @@ async function createShopAccount(body, actorUserId) {
     const shop = dataOrThrow(await elevated.from('shops').insert({ name: shopName, owner_user_id: user.id, account_status: accountStatus }).select('id,name,owner_user_id,created_at,account_status').single(), 'Could not create the shop record.');
     dataOrThrow(await elevated.from('shop_memberships').insert({ shop_id: shop.id, user_id: user.id, role: 'owner', permissions: {} }), 'Could not link the customer to the shop.');
     const subscription = dataOrThrow(await elevated.from('subscriptions').insert({
-      shop_id: shop.id, plan: String(body.plan || 'Basic').trim() || 'Basic', status: 'active',
-      starts_at: body.startsAt || indiaDate(), ends_at: endsAt, upgrade_url: body.upgradeUrl || null,
+      shop_id: shop.id, plan: planName, status: 'active',
+      starts_at: startsAt, ends_at: endsAt, trial_ends_at: trialEndsAt, upgrade_url: body.upgradeUrl || null,
       service_email_consent_at: new Date().toISOString(), payment_status: paymentStatus, fee_amount: feeAmount,
-      currency: String(body.currency || 'INR').toUpperCase(), billing_interval: body.billingInterval || 'monthly',
-      grace_days: Number(body.graceDays ?? 3),
+      currency: String(body.currency || configuredPlan?.currency || 'INR').toUpperCase(), billing_interval: body.billingInterval || configuredPlan?.billing_interval || 'monthly',
+      grace_days: graceDays,
     }).select('*').single(), 'Could not save the subscription.');
     if (accountStatus !== 'active') await adminAuth.banUser({ userId: user.id, reason: 'Shop pending platform approval.' });
     await writeAudit(actorUserId, shop.id, 'shop_created', { shopName, accountStatus, plan: subscription.plan, feeAmount, paymentStatus });

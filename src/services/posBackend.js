@@ -112,6 +112,7 @@ const menuFromRow = (row) => ({
   halfPrice: Number(row.half_price),
   fullPrice: Number(row.full_price),
   icon: row.icon,
+  active: row.is_active !== false,
 });
 
 const saleFromRow = (row) => ({
@@ -138,11 +139,19 @@ export async function loadShopData(shopId, pendingBills = []) {
     saved.forEach((row) => persistedPendingIds.add(row.id));
   }
 
-  const [menuResult, salesResult, summaryResult] = await Promise.all([
-    backend.from('menu_items').select('id, name, category, half_price, full_price, icon').eq('shop_id', shopId).order('name'),
+  let menuResult = await backend.from('menu_items').select('id, name, category, half_price, full_price, icon, is_active').eq('shop_id', shopId).order('name');
+  if (menuResult.error) {
+    // Preserve compatibility with an environment before the availability migration is applied.
+    menuResult = await backend.from('menu_items').select('id, name, category, half_price, full_price, icon').eq('shop_id', shopId).order('name');
+  }
+  const [salesResult, summaryResult, modesResult] = await Promise.all([
     backend.from('sales').select('id, bill_number, created_at, customer, payment_mode, items, total').eq('shop_id', shopId).gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }).limit(8),
     backend.from('sales_daily_summary').select('payment_mode, bill_count, total').eq('shop_id', shopId).eq('business_date', date),
+    backend.from('shop_payment_modes').select('mode').eq('shop_id', shopId).eq('enabled', true).order('mode'),
   ]);
+  const paymentModes = modesResult.error || !modesResult.data?.length
+    ? PAYMENT_MODES
+    : modesResult.data.map((row) => row.mode);
   const recentSales = (unwrap(salesResult, 'Could not load recent sales') || []).map(saleFromRow);
   const pendingToday = pendingBills
     .filter((bill) => !persistedPendingIds.has(bill.id) && getBusinessDate(bill.createdAt) === date)
@@ -151,12 +160,13 @@ export async function loadShopData(shopId, pendingBills = []) {
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
     .slice(0, 8);
   let dailySummary = dailySummaryFromRows(unwrap(summaryResult, 'Could not load today\'s sales totals') || []);
-  for (const bill of pendingToday) dailySummary = addSaleToDailySummary(dailySummary, bill);
+  for (const bill of pendingToday) dailySummary = addSaleToDailySummary(dailySummary, bill, paymentModes);
   return {
     menu: unwrap(menuResult, 'Could not load menu').map(menuFromRow),
     sales,
     dailySummary: dailySummary || emptyDailySummary(),
     businessDate: date,
+    paymentModes,
   };
 }
 
@@ -186,9 +196,16 @@ export async function saveMenuItem(shopId, item) {
     half_price: item.halfPrice,
     full_price: item.fullPrice,
     icon: item.icon,
+    is_active: item.active !== false,
   };
+  let saved = await backend.from('menu_items').upsert(row, { onConflict: 'id' }).select('id, name, category, half_price, full_price, icon, is_active').single();
+  if (saved.error) {
+    const legacy = { ...row };
+    delete legacy.is_active;
+    saved = await backend.from('menu_items').upsert(legacy, { onConflict: 'id' }).select('id, name, category, half_price, full_price, icon').single();
+  }
   return menuFromRow(unwrap(
-    await backend.from('menu_items').upsert(row, { onConflict: 'id' }).select('id, name, category, half_price, full_price, icon').single(),
+    saved,
     'Could not save menu item',
   ));
 }

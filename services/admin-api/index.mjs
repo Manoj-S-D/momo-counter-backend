@@ -325,14 +325,15 @@ async function sendReminderEmails() {
     const sub = shop.subscription;
     const recipient = shop.owner?.email;
     if (!sub || sub.status !== 'active') continue;
-    const days = Math.ceil((Date.parse(`${sub.ends_at}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+    const billingEnd = sub.payment_status === 'trial' ? sub.trial_ends_at || sub.ends_at : sub.ends_at;
+    const days = Math.ceil((Date.parse(`${billingEnd}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
     const kind = days === 7 ? '7-days' : days === 1 ? '1-day' : days === 0 ? 'expires-today' : days < 0 && days >= -1 ? 'expired' : null;
     if (!kind) continue;
-    const reminderKey = `${kind}:${sub.ends_at}`;
+    const reminderKey = `${kind}:${billingEnd}`;
     const title = days < 0 ? 'Your POS subscription has ended' : days === 0 ? 'Your POS subscription ends today' : `Your POS subscription ends in ${days} day${days === 1 ? '' : 's'}`;
     const message = days < 0
-      ? `The ${sub.plan} subscription for ${shop.name} ended on ${sub.ends_at}. Contact your POS administrator to renew access.`
-      : `The ${sub.plan} subscription for ${shop.name} ends on ${sub.ends_at}. Contact your POS administrator to renew or upgrade.`;
+      ? `The ${sub.plan} subscription for ${shop.name} ended on ${billingEnd}. Contact your POS administrator to renew access.`
+      : `The ${sub.plan} subscription for ${shop.name} ends on ${billingEnd}. Contact your POS administrator to renew or upgrade.`;
     const inserted = await elevated.from('subscription_notifications').upsert({ shop_id: shop.id, reminder_key: reminderKey, title, message, due_at: new Date().toISOString() }, { onConflict: 'shop_id,reminder_key', ignoreDuplicates: true }).select('id,email_sent_at').maybeSingle();
     if (inserted.error) throw new Error(inserted.error.message);
     let notification = inserted.data;

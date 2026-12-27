@@ -26,6 +26,10 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Verify application code
+        run: |
+          npm test
+          node --check services/admin-api/index.mjs
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Build app

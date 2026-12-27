@@ -24,14 +24,14 @@ export function getBusinessDateRange(value = new Date()) {
   };
 }
 
-export function emptyDailySummary() {
-  return Object.fromEntries(PAYMENT_MODES.map((mode) => [mode, { amount: 0, count: 0 }]));
+export function emptyDailySummary(modes = PAYMENT_MODES) {
+  return Object.fromEntries(modes.map((mode) => [mode, { amount: 0, count: 0 }]));
 }
 
-export function dailySummaryFromRows(rows) {
-  const summary = emptyDailySummary();
+export function dailySummaryFromRows(rows, modes = PAYMENT_MODES) {
+  const summary = emptyDailySummary(modes);
   for (const row of rows) {
-    if (!PAYMENT_MODES.includes(row.payment_mode)) continue;
+    if (!modes.includes(row.payment_mode)) continue;
     summary[row.payment_mode] = {
       amount: Number(row.total) || 0,
       count: Number(row.bill_count) || 0,
@@ -40,9 +40,9 @@ export function dailySummaryFromRows(rows) {
   return summary;
 }
 
-export function addSaleToDailySummary(summary, sale) {
-  if (!PAYMENT_MODES.includes(sale.paymentMode)) return summary;
-  const next = { ...emptyDailySummary(), ...summary };
+export function addSaleToDailySummary(summary, sale, modes = PAYMENT_MODES) {
+  if (!modes.includes(sale.paymentMode)) return summary;
+  const next = { ...emptyDailySummary(modes), ...summary };
   const current = next[sale.paymentMode] || { amount: 0, count: 0 };
   next[sale.paymentMode] = {
     amount: current.amount + Number(sale.total || 0),

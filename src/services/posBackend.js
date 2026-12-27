@@ -236,6 +236,38 @@ export async function saveSale(shopId, userId, sale) {
   return sale;
 }
 
+export async function savePaymentMode(shopId, mode, enabled) {
+  const backend = getPosBackend();
+  const normalized = String(mode || '').trim();
+  if (!normalized || normalized.length > 40) throw new Error('Payment mode must be 1–40 characters.');
+  const result = await backend.from('shop_payment_modes').upsert({ shop_id: shopId, mode: normalized, enabled: Boolean(enabled) }, { onConflict: 'shop_id,mode' }).select('shop_id,mode,enabled').single();
+  return unwrap(result, 'Could not save payment mode');
+}
+
+export async function loadSalesHistory(shopId, filters = {}) {
+  const backend = getPosBackend();
+  let query = backend.from('sales').select('id,bill_number,created_at,customer,payment_mode,items,total,order_status,updated_at').eq('shop_id', shopId).order('created_at', { ascending: false }).limit(500);
+  if (filters.from) query = query.gte('created_at', new Date(`${filters.from}T00:00:00+05:30`).toISOString());
+  if (filters.to) query = query.lt('created_at', new Date(Date.parse(`${filters.to}T00:00:00+05:30`) + 86400000).toISOString());
+  if (filters.paymentMode) query = query.eq('payment_mode', filters.paymentMode);
+  if (filters.orderStatus) query = query.eq('order_status', filters.orderStatus);
+  return (unwrap(await query, 'Could not load order history') || []).map(saleFromRow);
+}
+
+export async function updateSale(shopId, sale) {
+  const backend = getPosBackend();
+  const saved = unwrap(await backend.from('sales').update({
+    bill_number: sale.billNumber,
+    created_at: sale.createdAt,
+    customer: sale.customer,
+    payment_mode: sale.paymentMode,
+    items: sale.items,
+    total: sale.total,
+    order_status: sale.orderStatus || 'confirmed',
+  }).eq('shop_id', shopId).eq('id', sale.id).select('id,bill_number,created_at,customer,payment_mode,items,total,order_status,updated_at').single(), 'Could not update order');
+  return saleFromRow(saved);
+}
+
 export function isNetworkFailure(error) {
   return !navigator.onLine || error instanceof TypeError;
 }

@@ -17,6 +17,13 @@ const indiaDate = (date = new Date()) => {
   return fields.year + '-' + fields.month + '-' + fields.day;
 };
 
+const subscriptionAccessAllowed = (sub, today = indiaDate()) => {
+  if (!sub || sub.status !== 'active' || sub.payment_status === 'cancelled' || today < sub.starts_at) return false;
+  const isTrial = sub.payment_status === 'trial';
+  const endDate = isTrial ? (sub.trial_ends_at || sub.ends_at) : sub.ends_at;
+  return Boolean(endDate) && Date.parse(`${today}T00:00:00Z`) <= Date.parse(`${endDate}T00:00:00Z`) + (isTrial ? 0 : Number(sub.grace_days || 0) * 86400000);
+};
+
 const json = (statusCode, body, event) => {
   const origins = (process.env.ALLOWED_ORIGINS || 'https://manoj-s-d.github.io').split(',').map((value) => value.trim()).filter(Boolean);
   const requestedOrigin = event?.headers?.origin || event?.headers?.Origin || '';
@@ -65,8 +72,7 @@ async function requireShopPermission(event, shopId, permission) {
   const shop = dataOrThrow(await client.from('shops').select('id,name,account_status').eq('id', shopId).single(), 'Could not load shop.');
   const sub = dataOrThrow(await client.from('subscriptions').select('status,starts_at,ends_at,grace_days,payment_status').eq('shop_id', shopId).maybeSingle(), 'Could not load subscription.');
   const today = indiaDate();
-  const allowed = shop.account_status === 'active' && sub?.status === 'active' && sub.payment_status !== 'cancelled'
-    && today >= sub.starts_at && Date.parse(`${today}T00:00:00Z`) <= Date.parse(`${sub.ends_at}T00:00:00Z`) + Number(sub.grace_days || 0) * 86400000;
+  const allowed = shop.account_status === 'active' && subscriptionAccessAllowed(sub, today);
   if (!allowed) throw Object.assign(new Error('Shop POS access is disabled by account or subscription status.'), { statusCode: 403 });
   return { client, userId: claims.sub, membership, shop };
 }
@@ -276,8 +282,7 @@ async function updateShop(shopId, body, actorUserId) {
   }
   const saved = dataOrThrow(await elevated.from('subscriptions').upsert({ shop_id: shopId, ...next }, { onConflict: 'shop_id' }).select('*').single(), 'Could not update the subscription.');
   dataOrThrow(await elevated.from('shops').update({ account_status: accountStatus, closed_at: accountStatus === 'closed' ? new Date().toISOString() : null }).eq('id', shopId), 'Subscription saved, but shop status failed.');
-  const withinGrace = Date.parse(`${next.ends_at}T00:00:00Z`) + next.grace_days * 86400000 >= Date.parse(`${indiaDate()}T00:00:00Z`);
-  const accessAllowed = accountStatus === 'active' && next.status === 'active' && next.payment_status !== 'cancelled' && withinGrace;
+  const accessAllowed = accountStatus === 'active' && subscriptionAccessAllowed(next);
   if (accessAllowed) await adminAuth.unbanUser({ userId: current.owner_user_id });
   else await adminAuth.banUser({ userId: current.owner_user_id, reason: 'Shop subscription or account status requires POS access to be disabled.' });
   await writeAudit(actorUserId, shopId, 'shop_subscription_or_access_updated', { previous: { accountStatus: current.account_status, subscriptionStatus: current.subscription?.status, paymentStatus: current.subscription?.payment_status }, next: { accountStatus, subscriptionStatus: next.status, paymentStatus: next.payment_status, endsAt: next.ends_at, graceDays: next.grace_days } });
@@ -291,8 +296,7 @@ async function setUserActive(userId, active, actorUserId) {
   if (active) {
     const sub = shop.subscription;
     const today = indiaDate();
-    const stillEntitled = sub?.status === 'active' && sub.payment_status !== 'cancelled' && today >= sub.starts_at
-      && Date.parse(`${today}T00:00:00Z`) <= Date.parse(`${sub.ends_at}T00:00:00Z`) + Number(sub.grace_days || 0) * 86400000;
+    const stillEntitled = subscriptionAccessAllowed(sub, today);
     if (!stillEntitled) throw Object.assign(new Error('Renew or update the subscription before restoring POS access.'), { statusCode: 409 });
   }
   const accountStatus = active ? 'active' : 'suspended';

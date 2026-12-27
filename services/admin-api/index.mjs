@@ -188,7 +188,12 @@ async function recordSubscriptionPayment(shopId, body, actorUserId) {
     notes: String(body.notes || '').trim(), recorded_by_user_id: actorUserId,
   }).select('*').single(), 'Could not record payment.');
   const subUpdate = { shop_id: shopId, plan: shop.subscription?.plan || 'Basic', status: 'active', starts_at: body.periodStart || shop.subscription?.starts_at || indiaDate(), ends_at: body.periodEnd || shop.subscription?.ends_at || indiaDate(), upgrade_url: shop.subscription?.upgrade_url || null, service_email_consent_at: shop.subscription?.service_email_consent_at || null, fee_amount: shop.subscription?.fee_amount ?? amount, currency: payment.currency, billing_interval: shop.subscription?.billing_interval || 'monthly', payment_status: 'paid', grace_days: shop.subscription?.grace_days ?? 3, trial_ends_at: null, updated_at: new Date().toISOString() };
-  dataOrThrow(await elevated.from('subscriptions').upsert(subUpdate, { onConflict: 'shop_id' }), 'Payment recorded, but subscription could not be renewed.');
+  try {
+    dataOrThrow(await elevated.from('subscriptions').upsert(subUpdate, { onConflict: 'shop_id' }), 'Payment recorded, but subscription could not be renewed.');
+  } catch (error) {
+    await elevated.from('subscription_payments').delete().eq('id', payment.id);
+    throw error;
+  }
   if (shop.account_status !== 'closed') {
     dataOrThrow(await elevated.from('shops').update({ account_status: 'active' }).eq('id', shopId), 'Payment recorded, but shop could not be reactivated.');
     await adminAuth.unbanUser({ userId: shop.owner_user_id });
@@ -282,6 +287,14 @@ async function updateShop(shopId, body, actorUserId) {
 async function setUserActive(userId, active, actorUserId) {
   const shop = (await listShops()).find((row) => row.owner_user_id === userId);
   if (!shop) throw Object.assign(new Error('Shop not found for that account.'), { statusCode: 404 });
+  if (active && shop.account_status === 'closed') throw Object.assign(new Error('Closed shops must be explicitly reopened from the shop subscription form.'), { statusCode: 409 });
+  if (active) {
+    const sub = shop.subscription;
+    const today = indiaDate();
+    const stillEntitled = sub?.status === 'active' && sub.payment_status !== 'cancelled' && today >= sub.starts_at
+      && Date.parse(`${today}T00:00:00Z`) <= Date.parse(`${sub.ends_at}T00:00:00Z`) + Number(sub.grace_days || 0) * 86400000;
+    if (!stillEntitled) throw Object.assign(new Error('Renew or update the subscription before restoring POS access.'), { statusCode: 409 });
+  }
   const accountStatus = active ? 'active' : 'suspended';
   dataOrThrow(await elevated.from('shops').update({ account_status: accountStatus, closed_at: null }).eq('id', shop.id), 'Could not update shop access.');
   const user = active

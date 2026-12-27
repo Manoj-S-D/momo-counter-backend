@@ -31,6 +31,49 @@ alter table public.subscriptions
   add column if not exists trial_ends_at date,
   add column if not exists service_email_consent_at timestamptz;
 
+create or replace function public.has_shop_permission(target_shop_id uuid, required_permission text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+set row_security = off
+as $
+  select exists (
+    select 1 from public.shop_memberships m
+    join public.shops s on s.id = m.shop_id
+    where m.shop_id = target_shop_id
+      and m.user_id = (select auth.uid())
+      and s.account_status = 'active'
+      and (m.role = 'owner' or coalesce((m.permissions ->> required_permission)::boolean, false))
+  );
+$;
+revoke all on function public.has_shop_permission(uuid, text) from public;
+grant execute on function public.has_shop_permission(uuid, text) to authenticated;
+
+create or replace function public.can_use_shop_pos(target_shop_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+set row_security = off
+as $
+  select exists (
+    select 1 from public.shop_memberships m
+    join public.shops s on s.id = m.shop_id
+    join public.subscriptions sub on sub.shop_id = s.id
+    where m.shop_id = target_shop_id
+      and m.user_id = (select auth.uid())
+      and s.account_status = 'active'
+      and sub.status = 'active'
+      and sub.payment_status <> 'cancelled'
+      and current_date <= sub.ends_at + sub.grace_days
+  );
+$;
+revoke all on function public.can_use_shop_pos(uuid) from public;
+grant execute on function public.can_use_shop_pos(uuid) to authenticated;
+
 create table if not exists public.subscription_plans (
   id uuid primary key default gen_random_uuid(),
   name text not null unique check (length(trim(name)) between 1 and 80),
@@ -79,6 +122,8 @@ create policy "subscription_payments_read_own_shop_or_platform_admin" on public.
     or exists (select 1 from public.platform_admins a where a.user_id = (select auth.uid()))
   );
 grant select on public.subscription_payments to authenticated;
+
+alter table public.sales drop constraint if exists sales_payment_mode_check;
 
 create table if not exists public.shop_payment_modes (
   shop_id uuid not null references public.shops(id) on delete cascade,

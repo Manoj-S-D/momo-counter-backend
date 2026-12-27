@@ -350,7 +350,7 @@ export const handler = async (event) => {
     const method = event.requestContext?.http?.method || event.httpMethod;
     const path = event.rawPath || event.path || '';
     const body = () => JSON.parse(event.body || '{}');
-    const staffMatch = path.match(/^\\/shop\\/([^/]+)\\/staff(?:\\/([^/]+))?$/);
+    const staffMatch = path.match(/^\/shop\/([^/]+)\/staff(?:\/([^/]+))?$/);
     if (staffMatch) {
       const shopId = decodeURIComponent(staffMatch[1]);
       const membershipId = staffMatch[2] ? decodeURIComponent(staffMatch[2]) : null;
@@ -367,14 +367,14 @@ export const handler = async (event) => {
     if (method === 'POST' && path.endsWith('/admin/notifications')) return json(201, await sendPlatformNotification(JSON.parse(event.body || '{}'), admin.userId), event);
     if (method === 'GET' && path.endsWith('/admin/audit')) return json(200, { entries: await listAudit() }, event);
     if (method === 'POST' && path.endsWith('/admin/shops')) return json(201, { shop: await createShopAccount(JSON.parse(event.body || '{}'), admin.userId) }, event);
-    const paymentListMatch = path.match(/\\/admin\\/shops\\/([^/]+)\\/payments$/);
+    const paymentListMatch = path.match(/\/admin\/shops\/([^/]+)\/payments$/);
     if (method === 'GET' && paymentListMatch) return json(200, { payments: await listSubscriptionPayments(decodeURIComponent(paymentListMatch[1])) }, event);
     if (method === 'POST' && paymentListMatch) return json(201, { payment: await recordSubscriptionPayment(decodeURIComponent(paymentListMatch[1]), JSON.parse(event.body || '{}'), admin.userId) }, event);
-    const planMatch = path.match(/\\/admin\\/plans\\/([^/]+)$/);
+    const planMatch = path.match(/\/admin\/plans\/([^/]+)$/);
     if (method === 'PATCH' && planMatch) return json(200, { plan: await savePlan(JSON.parse(event.body || '{}'), decodeURIComponent(planMatch[1]), admin.userId) }, event);
-    const shopMatch = path.match(/\\/admin\\/shops\\/([^/]+)$/);
+    const shopMatch = path.match(/\/admin\/shops\/([^/]+)$/);
     if (method === 'PATCH' && shopMatch) return json(200, { shop: await updateShop(decodeURIComponent(shopMatch[1]), JSON.parse(event.body || '{}'), admin.userId) }, event);
-    const userMatch = path.match(/\\/admin\\/users\\/([^/]+)\\/activation$/);
+    const userMatch = path.match(/\/admin\/users\/([^/]+)\/activation$/);
     if (method === 'PATCH' && userMatch) {
       const body = JSON.parse(event.body || '{}');
       return json(200, { user: await setUserActive(decodeURIComponent(userMatch[1]), body.active === true, admin.userId) }, event);

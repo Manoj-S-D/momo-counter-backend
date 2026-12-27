@@ -596,7 +596,8 @@ export default function Home() {
               <p className="text-sm text-muted-foreground">Select the printer type you plan to use. The connection itself is managed by Android’s installed print service.</p>
             </div>
           </div>
-          {canViewReports && <div className="grid gap-3 md:grid-cols-3">
+          {canViewReports && <>
+          <div className="grid gap-3 md:grid-cols-3">
             {[
               { name: 'USB', icon: 'Cable', detail: 'Connect through a USB OTG adapter. Android may need a compatible printer app or print service.' },
               { name: 'Bluetooth', icon: 'Bluetooth', detail: 'Pair the printer in Android Settings first. Some thermal models need their maker’s print service.' },
@@ -617,6 +618,7 @@ export default function Home() {
             </label>
             <button onClick={testPrint} className="flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90"><ApperIcon name="PrinterCheck" size={16} />Print test receipt</button>
           </div>
+          </>}
           <div className="mt-4 rounded-lg bg-muted/60 p-4 text-sm leading-relaxed">
             <p className="font-semibold">How printing works</p>
             <p className="mt-1 text-muted-foreground">Connect or pair the printer in Android, and install its print service if needed. Print test receipt opens the Android/browser print screen so you can select the printer. USB OTG, Bluetooth, and Wi-Fi work only when the printer’s Android print service supports that connection. The app cannot silently pair or send generic commands to every printer.</p>
@@ -754,7 +756,7 @@ export default function Home() {
         <div className="flex items-end justify-between"><div><p className="text-sm text-muted-foreground">Today at a glance · India time</p><h2 className="text-xl font-bold">Sales by payment mode</h2></div><span className="text-sm text-muted-foreground">{todayBillCount} bills</span></div>
         <div className="grid gap-3 md:grid-cols-3">
           {paymentTotals.map(({ payment, amount, count }) => <div key={payment} className="flex items-end justify-between rounded-xl border border-border bg-card px-4 py-4"><div><p className="text-sm font-medium">{payment}</p><p className="mt-1 text-xs text-muted-foreground">{count} bills</p></div><p className="metric-value text-2xl font-bold tabular-nums">{currency.format(amount)}</p></div>)}
-        </div>}
+        </div>
       </section>
 
       <section className="overflow-hidden rounded-xl border border-border bg-card">

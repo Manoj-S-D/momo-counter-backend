@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { checkPlatformAdmin, findMyShop, getPosBackend, getSession, getShopSubscription, getSubscriptionNotifications, isNetworkFailure, loadShopData, markSubscriptionNotificationRead, removeMenuItem as removeCloudMenuItem, saveMenuItem as saveCloudMenuItem, saveSale as saveCloudSale, seedMenu, signIn, signOut, savePaymentMode as saveCloudPaymentMode, loadSalesHistory, updateSale as updateCloudSale } from '@/services/posBackend';
 import ApperIcon from '@/components/ApperIcon';
 import PlatformAdminPanel from '@/components/PlatformAdminPanel';
+import ShopStaffPanel from '@/components/ShopStaffPanel';
 import { addSaleToDailySummary, emptyDailySummary, getBusinessDate, PAYMENT_MODES } from '@/utils/posMetrics';
 
 export const route = { path: '/', layout: 'public', access: 'public' };
@@ -572,6 +573,7 @@ export default function Home() {
       )}
 
       {adminOpen && platformAdmin && <PlatformAdminPanel session={session} onClose={() => setAdminOpen(false)} />}
+      {cloud && shop && can('manage_staff') && <ShopStaffPanel session={session} shop={shop} canManageStaff={can('manage_staff')} />}
 
       {cloud && subscription && (
         <section className={'flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ' + (subscriptionExpired || subscriptionDaysRemaining <= 7 ? 'border-warning/40 bg-warning/10' : 'border-border bg-card')}>

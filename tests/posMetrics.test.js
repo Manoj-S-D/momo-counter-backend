@@ -29,3 +29,18 @@ test('daily summaries track bills and amounts separately by payment mode', () =>
   });
   assert.deepEqual(serverSummary.Swiggy, emptyDailySummary().Swiggy);
 });
+
+test('configured shop payment modes drive daily totals', () => {
+  const modes = ['Cash', 'UPI', 'Card', 'Swiggy'];
+  const summary = dailySummaryFromRows([
+    { payment_mode: 'Card', bill_count: '2', total: '750' },
+    { payment_mode: 'Unconfigured', bill_count: '9', total: '999' },
+  ], modes);
+  const next = addSaleToDailySummary(summary, { paymentMode: 'Swiggy', total: 125 }, modes);
+  assert.deepEqual(next, {
+    Cash: { amount: 0, count: 0 },
+    UPI: { amount: 0, count: 0 },
+    Card: { amount: 750, count: 2 },
+    Swiggy: { amount: 125, count: 1 },
+  });
+});

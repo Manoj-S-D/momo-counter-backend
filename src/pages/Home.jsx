@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { checkPlatformAdmin, findMyShop, getPosBackend, getSession, getShopSubscription, getSubscriptionNotifications, isNetworkFailure, loadShopData, markSubscriptionNotificationRead, removeMenuItem as removeCloudMenuItem, saveMenuItem as saveCloudMenuItem, saveSale as saveCloudSale, seedMenu, signIn, signOut, savePaymentMode as saveCloudPaymentMode, loadSalesHistory, updateSale as updateCloudSale } from '@/services/posBackend';
+import { checkPlatformAdmin, findMyShop, getPosBackend, getSession, getShopSubscription, getSubscriptionNotifications, isNetworkFailure, loadShopData, markSubscriptionNotificationRead, removeMenuItem as removeCloudMenuItem, saveMenuItem as saveCloudMenuItem, saveSale as saveCloudSale, signIn, signOut, savePaymentMode as saveCloudPaymentMode, loadSalesHistory, updateSale as updateCloudSale } from '@/services/posBackend';
 import ApperIcon from '@/components/ApperIcon';
 import PlatformAdminPanel from '@/components/PlatformAdminPanel';
 import ShopStaffPanel from '@/components/ShopStaffPanel';
@@ -156,9 +156,6 @@ export default function Home() {
         getSubscriptionNotifications(memberShop.id),
       ]);
       if (!active) return;
-      if (!data.menu.length) {
-        data.menu = await seedMenu(memberShop.id, DEFAULT_MENU);
-      }
       setShop(memberShop);
       setSubscription(memberSubscription);
       setSubscriptionNotifications(reminders);
@@ -740,7 +737,7 @@ export default function Home() {
                 </div>
               </article>
             ))}
-            {!visibleMenu.length && <p className="col-span-full rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">No menu items match. Try another search or category.</p>}
+            {!visibleMenu.length && <p className="col-span-full rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">{menu.length ? 'No menu items match. Try another search or category.' : canManageMenu ? 'Your shop menu is empty. Open Manage menu to add your first item.' : 'Your shop owner has not added menu items yet.'}</p>}
           </div>
         </div>
 

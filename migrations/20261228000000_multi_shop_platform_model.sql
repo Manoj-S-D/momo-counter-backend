@@ -38,16 +38,22 @@ stable
 security definer
 set search_path = public, pg_temp
 set row_security = off
-as $
+as $$
   select exists (
-    select 1 from public.shop_memberships m
+    select 1
+    from public.shop_memberships m
     join public.shops s on s.id = m.shop_id
+    join public.subscriptions sub on sub.shop_id = s.id
     where m.shop_id = target_shop_id
       and m.user_id = (select auth.uid())
       and s.account_status = 'active'
+      and sub.status = 'active'
+      and sub.payment_status <> 'cancelled'
+      and current_date >= sub.starts_at
+      and current_date <= sub.ends_at + sub.grace_days
       and (m.role = 'owner' or coalesce((m.permissions ->> required_permission)::boolean, false))
   );
-$;
+$$;
 revoke all on function public.has_shop_permission(uuid, text) from public;
 grant execute on function public.has_shop_permission(uuid, text) to authenticated;
 
@@ -58,9 +64,10 @@ stable
 security definer
 set search_path = public, pg_temp
 set row_security = off
-as $
+as $$
   select exists (
-    select 1 from public.shop_memberships m
+    select 1
+    from public.shop_memberships m
     join public.shops s on s.id = m.shop_id
     join public.subscriptions sub on sub.shop_id = s.id
     where m.shop_id = target_shop_id
@@ -68,9 +75,10 @@ as $
       and s.account_status = 'active'
       and sub.status = 'active'
       and sub.payment_status <> 'cancelled'
+      and current_date >= sub.starts_at
       and current_date <= sub.ends_at + sub.grace_days
   );
-$;
+$$;
 revoke all on function public.can_use_shop_pos(uuid) from public;
 grant execute on function public.can_use_shop_pos(uuid) to authenticated;
 
@@ -190,54 +198,6 @@ drop policy if exists "platform_admin_read_audit" on public.platform_audit_log;
 create policy "platform_admin_read_audit" on public.platform_audit_log
   for select to authenticated using (exists (select 1 from public.platform_admins a where a.user_id = (select auth.uid())));
 grant select on public.platform_audit_log to authenticated;
-
-create or replace function public.has_shop_permission(target_shop_id uuid, required_permission text)
-returns boolean
-language sql
-stable
-security definer
-set search_path = public, pg_temp
-set row_security = off
-as $$
-  select exists (
-    select 1
-    from public.shop_memberships m
-    join public.shops s on s.id = m.shop_id
-    where m.shop_id = target_shop_id
-      and m.user_id = (select auth.uid())
-      and s.account_status = 'active'
-      and (
-        m.role = 'owner'
-        or coalesce((m.permissions ->> required_permission)::boolean, false)
-      )
-  );
-$$;
-revoke all on function public.has_shop_permission(uuid, text) from public;
-grant execute on function public.has_shop_permission(uuid, text) to authenticated;
-
-create or replace function public.can_use_shop_pos(target_shop_id uuid)
-returns boolean
-language sql
-stable
-security definer
-set search_path = public, pg_temp
-set row_security = off
-as $$
-  select exists (
-    select 1
-    from public.shop_memberships m
-    join public.shops s on s.id = m.shop_id
-    join public.subscriptions sub on sub.shop_id = s.id
-    where m.shop_id = target_shop_id
-      and m.user_id = (select auth.uid())
-      and s.account_status = 'active'
-      and sub.status = 'active'
-      and sub.payment_status <> 'cancelled'
-      and current_date <= sub.ends_at + sub.grace_days
-  );
-$$;
-revoke all on function public.can_use_shop_pos(uuid) from public;
-grant execute on function public.can_use_shop_pos(uuid) to authenticated;
 
 -- Shop details are visible to members of that tenant, but never to other shops.
 drop policy if exists "shop_member_read" on public.shops;

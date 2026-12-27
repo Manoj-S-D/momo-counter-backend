@@ -240,6 +240,7 @@ export default function Home() {
   const canCreateOrders = can('create_orders');
   const canManageOrders = can('manage_orders');
   const canManageMenu = can('manage_menu');
+  const canManagePaymentModes = can('manage_payment_modes');
   const canViewReports = can('view_reports');
   const canPrint = can('print_receipts');
   const subscriptionDaysRemaining = daysUntilExpiry(subscription?.ends_at);
@@ -344,6 +345,27 @@ export default function Home() {
     }
   };
 
+  const changePaymentMode = async (modeName, enabled) => {
+    if (!canManagePaymentModes || !shop) return;
+    try {
+      await saveCloudPaymentMode(shop.id, modeName, enabled);
+      const next = enabled ? [...new Set([...paymentModes, modeName])] : paymentModes.filter((value) => value !== modeName);
+      setPaymentModes(next);
+      if (!enabled && mode === modeName) setMode(next[0] || 'Cash');
+      if (session) saveCloudCache(session.user.id, { shop, paymentModes: next });
+      setNotice(`${modeName} ${enabled ? 'enabled' : 'disabled'} for this shop.`);
+    } catch (error) { setNotice(`Payment mode not changed: ${error.message || 'Please try again.'}`); }
+  };
+
+  const addPaymentMode = async (event) => {
+    event.preventDefault();
+    const value = newPaymentMode.trim();
+    if (!value || value.length > 40) { setNotice('Payment mode must be 1 to 40 characters.'); return; }
+    if (paymentModes.some((modeName) => modeName.toLowerCase() === value.toLowerCase())) { setNotice('That payment mode already exists.'); return; }
+    await changePaymentMode(value, true);
+    setNewPaymentMode('');
+  };
+
   const saveMenuItem = async (event) => {
     event.preventDefault();
     if (!canManageMenu) return;
@@ -354,6 +376,7 @@ export default function Home() {
       halfPrice: Number(draft.halfPrice),
       fullPrice: Number(draft.fullPrice),
       icon: draft.category === 'Chicken' ? 'Drumstick' : draft.category === 'Special' ? 'Flame' : draft.category === 'Sides' ? 'Soup' : 'Leaf',
+      active: editingId ? menu.find((entry) => entry.id === editingId)?.active !== false : true,
     };
     try {
       const savedItem = cloud && shop ? await saveCloudMenuItem(shop.id, item) : item;
@@ -628,7 +651,7 @@ export default function Home() {
         </section>
       )}
 
-      {menuOpen && (
+      {menuOpen && canManageMenu && (
         <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
           <div className="mb-4 flex items-start gap-3">
             <div className="grid h-10 w-10 place-items-center rounded-xl bg-secondary text-secondary-foreground"><ApperIcon name="Utensils" size={19} /></div>
@@ -655,6 +678,7 @@ export default function Home() {
             <button type="submit" className="h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90">{editingId ? 'Save changes' : 'Add item'}</button>
           </form>
           {editingId && <button onClick={() => { setEditingId(null); setDraft({ name: '', category: 'Veg', halfPrice: '', fullPrice: '' }); }} className="mt-3 text-sm font-medium underline underline-offset-4">Cancel edit</button>}
+          {canManagePaymentModes && <div className="mt-4 space-y-3 rounded-xl bg-muted/40 p-3"><div><h3 className="text-sm font-semibold">Payment modes</h3><p className="text-xs text-muted-foreground">Enable or turn off payment choices for this shop.</p></div><form onSubmit={addPaymentMode} className="flex flex-wrap gap-2"><input maxLength="40" value={newPaymentMode} onChange={(event) => setNewPaymentMode(event.target.value)} placeholder="Add a payment mode" className="h-10 min-w-48 flex-1 rounded-lg border border-input bg-background px-3 text-sm" /><button className="rounded-lg bg-secondary px-3 text-sm font-semibold">Add mode</button></form><div className="flex flex-wrap gap-2">{paymentModes.map((payment) => <span key={payment} className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm">{payment}<button type="button" aria-label={`Disable ${payment}`} onClick={() => changePaymentMode(payment, false)} disabled={paymentModes.length < 2} className="font-bold text-destructive disabled:opacity-30">×</button></span>)}</div></div>}
           <div className="mt-4 divide-y divide-border">
             {menu.map((item) => (
               <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">

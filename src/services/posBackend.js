@@ -45,7 +45,7 @@ export async function checkPlatformAdmin() {
 export async function getShopSubscription(shopId) {
   if (!shopId) return null;
   const backend = getPosBackend();
-  let result = await backend.from('subscriptions').select('plan,status,starts_at,ends_at,upgrade_url,payment_status,grace_days').eq('shop_id', shopId).maybeSingle();
+  let result = await backend.from('subscriptions').select('plan,status,starts_at,ends_at,upgrade_url,payment_status,grace_days,trial_ends_at').eq('shop_id', shopId).maybeSingle();
   if (result.error) result = await backend.from('subscriptions').select('plan,status,starts_at,ends_at,upgrade_url').eq('shop_id', shopId).maybeSingle();
   return unwrap(result, 'Could not load subscription');
 }

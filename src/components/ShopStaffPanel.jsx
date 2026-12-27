@@ -7,6 +7,9 @@ const permissionLabels = [
   ['manage_menu', 'Manage menu'],
   ['view_reports', 'View reports'],
   ['print_receipts', 'Print receipts'],
+  ['manage_staff', 'Manage staff'],
+  ['manage_payment_modes', 'Manage payment modes'],
+  ['manage_profile', 'Manage shop profile'],
 ];
 
 const permissionDefaults = {
@@ -51,12 +54,12 @@ export default function ShopStaffPanel({ session, shop, canManageStaff }) {
     finally { setBusy(false); }
   };
 
-  const savePermissions = async (member, permissions) => {
+  const savePermissions = async (member, permissions, role) => {
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await adminApiRequest(`/shop/${encodeURIComponent(shop.id)}/staff/${encodeURIComponent(member.id)}`, session, {
         method: 'PATCH',
-        body: JSON.stringify({ role: member.role, permissions }),
+        body: JSON.stringify({ role, permissions }),
       });
       setStaff((rows) => rows.map((row) => row.id === member.id ? result.staff : row));
       setNotice(`Permissions saved for ${member.user?.name || member.user?.email || 'staff'}.`);
@@ -88,13 +91,14 @@ export default function ShopStaffPanel({ session, shop, canManageStaff }) {
     </form>
     {loading ? <p className="text-sm text-muted-foreground">Loading staff…</p> : staff.length === 0 ? <p className="text-sm text-muted-foreground">No staff logins are linked to this shop yet.</p> : <div className="space-y-3">{staff.filter((member) => member.role !== 'owner').map((member) => {
       const permissions = { ...permissionDefaults, ...(member.permissions || {}) };
-      return <StaffPermissions key={member.id} member={member} permissions={permissions} busy={busy} onSave={(next) => savePermissions(member, next)} onRemove={() => remove(member)} />;
+      return <StaffPermissions key={member.id} member={member} permissions={permissions} busy={busy} onSave={(next, role) => savePermissions(member, next, role)} onRemove={() => remove(member)} />;
     })}</div>}
   </section>;
 }
 
 function StaffPermissions({ member, permissions, busy, onSave, onRemove }) {
   const [draft, setDraft] = useState(permissions);
-  useEffect(() => setDraft(permissions), [member.id, member.permissions]);
-  return <div className="rounded-xl border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{member.user?.name || 'Staff user'}</p><p className="text-xs text-muted-foreground">{member.user?.email || member.user_id}</p></div><button disabled={busy} onClick={onRemove} className="rounded border border-destructive/40 px-3 py-2 text-xs font-semibold text-destructive">Remove access</button></div><div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">{permissionLabels.map(([key, label]) => <label key={key} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={Boolean(draft[key])} onChange={(event) => setDraft({ ...draft, [key]: event.target.checked })} />{label}</label>)}</div><button disabled={busy} onClick={() => onSave(draft)} className="mt-3 rounded-lg bg-secondary px-3 py-2 text-xs font-semibold text-secondary-foreground">Save permissions</button></div>;
+  const [role, setRole] = useState(member.role);
+  useEffect(() => { setDraft(permissions); setRole(member.role); }, [member.id, member.permissions, member.role]);
+  return <div className="rounded-xl border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-sm font-semibold">{member.user?.name || 'Staff user'}</p><p className="text-xs text-muted-foreground">{member.user?.email || member.user_id}</p></div><div className="flex items-center gap-2"><select value={role} onChange={(event) => setRole(event.target.value)} aria-label="Staff role" className="h-9 rounded border border-input bg-background px-2 text-xs"><option value="cashier">Cashier</option><option value="admin">Shop admin</option></select><button disabled={busy} onClick={onRemove} className="rounded border border-destructive/40 px-3 py-2 text-xs font-semibold text-destructive">Remove access</button></div></div><div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">{permissionLabels.map(([key, label]) => <label key={key} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={Boolean(draft[key])} onChange={(event) => setDraft({ ...draft, [key]: event.target.checked })} />{label}</label>)}</div><button disabled={busy} onClick={() => onSave(draft, role)} className="mt-3 rounded-lg bg-secondary px-3 py-2 text-xs font-semibold text-secondary-foreground">Save permissions</button></div>;
 }

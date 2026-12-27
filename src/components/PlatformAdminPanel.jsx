@@ -24,16 +24,19 @@ export default function PlatformAdminPanel({ session, onClose }) {
     if (!serviceReady) { setLoading(false); return; }
     setLoading(true); setError('');
     try {
-      const [shopResult, summaryResult, planResult, auditResult] = await Promise.all([
-        adminApiRequest('/admin/shops', session),
+      const shopResult = await adminApiRequest('/admin/shops', session);
+      setShops(shopResult.shops || []);
+      const [summaryResult, planResult, auditResult] = await Promise.allSettled([
         adminApiRequest('/admin/summary', session),
         adminApiRequest('/admin/plans', session),
         adminApiRequest('/admin/audit', session),
       ]);
-      setShops(shopResult.shops || []);
-      setSummary(summaryResult.totals || {});
-      setPlans(planResult.plans || []);
-      setAudit(auditResult.entries || []);
+      if (summaryResult.status === 'fulfilled') setSummary(summaryResult.value.totals || {});
+      if (planResult.status === 'fulfilled') setPlans(planResult.value.plans || []);
+      if (auditResult.status === 'fulfilled') setAudit(auditResult.value.entries || []);
+      if ([summaryResult, planResult, auditResult].some((result) => result.status === 'rejected')) {
+        setError('Shop records loaded. Summary, plans, or audit actions need the latest admin API deployment.');
+      }
     } catch (requestError) { setError(requestError.message || 'Could not load platform data.'); }
     finally { setLoading(false); }
   };

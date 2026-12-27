@@ -94,7 +94,7 @@ export async function signOut() {
 export async function findMyShop() {
   const backend = getPosBackend();
   const memberships = unwrap(
-    await backend.from('shop_memberships').select('shop_id, role').order('created_at'),
+    await backend.from('shop_memberships').select('shop_id, role, permissions').order('created_at'),
     'Could not load your shop access',
   ) || [];
   if (!memberships.length) return null;
@@ -102,7 +102,7 @@ export async function findMyShop() {
     await backend.from('shops').select('id, name').eq('id', memberships[0].shop_id).single(),
     'Could not load shop',
   );
-  return { ...shop, role: memberships[0].role };
+  return { ...shop, role: memberships[0].role, permissions: memberships[0].permissions || {} };
 }
 
 const menuFromRow = (row) => ({
@@ -123,6 +123,7 @@ const saleFromRow = (row) => ({
   paymentMode: row.payment_mode,
   items: row.items,
   total: Number(row.total),
+  orderStatus: row.order_status || 'confirmed',
 });
 
 export async function loadShopData(shopId, pendingBills = []) {
@@ -145,7 +146,7 @@ export async function loadShopData(shopId, pendingBills = []) {
     menuResult = await backend.from('menu_items').select('id, name, category, half_price, full_price, icon').eq('shop_id', shopId).order('name');
   }
   const [salesResult, summaryResult, modesResult] = await Promise.all([
-    backend.from('sales').select('id, bill_number, created_at, customer, payment_mode, items, total').eq('shop_id', shopId).gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }).limit(8),
+    backend.from('sales').select('id, bill_number, created_at, customer, payment_mode, items, total, order_status').eq('shop_id', shopId).gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }).limit(8),
     backend.from('sales_daily_summary').select('payment_mode, bill_count, total').eq('shop_id', shopId).eq('business_date', date),
     backend.from('shop_payment_modes').select('mode').eq('shop_id', shopId).eq('enabled', true).order('mode'),
   ]);

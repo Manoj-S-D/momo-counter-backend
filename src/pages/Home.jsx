@@ -168,7 +168,7 @@ export default function Home() {
       setSales(data.sales);
       setDailySummary(data.dailySummary);
       setDailySummaryDate(data.businessDate);
-        saveCloudCache(session.user.id, { shop: memberShop, menu: data.menu, sales: data.sales, dailySummary: data.dailySummary, businessDate: data.businessDate, subscription: memberSubscription, subscriptionNotifications: reminders });
+        saveCloudCache(session.user.id, { shop: memberShop, menu: data.menu, sales: data.sales, dailySummary: data.dailySummary, businessDate: data.businessDate, paymentModes: data.paymentModes || PAYMENT_MODES, subscription: memberSubscription, subscriptionNotifications: reminders });
     })().catch((error) => {
       if (!active) return;
       const cached = isNetworkFailure(error) ? loadCloudCache(session.user.id) : null;
@@ -608,7 +608,7 @@ export default function Home() {
       {cloud && subscriptionNotifications.length > 0 && (
         <section className="space-y-2 rounded-xl border border-border bg-card p-4">
           <div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><ApperIcon name="Bell" size={17} />Subscription reminders</h2><span className="text-xs text-muted-foreground">{subscriptionNotifications.filter((row) => !row.read_at).length} unread</span></div>
-          {subscriptionNotifications.slice(0, 3).map((item) => <div key={item.id} className="flex items-start justify-between gap-3 rounded-lg bg-muted/50 p-3"><div><p className="text-sm font-medium">{item.title}</p><p className="mt-1 text-xs text-muted-foreground">{item.message}</p></div>{!item.read_at && <button onClick={async () => { try { await markSubscriptionNotificationRead(item.id); setSubscriptionNotifications((rows) => rows.map((row) => row.id === item.id ? { ...row, read_at: new Date().toISOString() } : row)); } catch (error) { setNotice(error.message || 'Could not mark reminder read.'); } }} className="shrink-0 text-xs font-semibold underline underline-offset-4">Mark read</button>}</div>)}
+          {subscriptionNotifications.slice(0, 3).map((item) => <div key={item.id} className="flex items-start justify-between gap-3 rounded-lg bg-muted/50 p-3"><div><p className="text-sm font-medium">{item.title}</p><p className="mt-1 text-xs text-muted-foreground">{item.message}</p></div>{!item.read_at && <button onClick={async () => { try { await markSubscriptionNotificationRead(item.id, item.notificationType); setSubscriptionNotifications((rows) => rows.map((row) => row.id === item.id ? { ...row, read_at: new Date().toISOString() } : row)); } catch (error) { setNotice(error.message || 'Could not mark reminder read.'); } }} className="shrink-0 text-xs font-semibold underline underline-offset-4">Mark read</button>}</div>)}
         </section>
       )}
 

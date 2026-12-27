@@ -163,6 +163,7 @@ export default function Home() {
       setSubscriptionNotifications(reminders);
       setMenu(data.menu);
       setPaymentModes(data.paymentModes || PAYMENT_MODES);
+      setMode((current) => (data.paymentModes || PAYMENT_MODES).includes(current) ? current : (data.paymentModes || PAYMENT_MODES)[0] || 'Cash');
       setSales(data.sales);
       setDailySummary(data.dailySummary);
       setDailySummaryDate(data.businessDate);
@@ -234,6 +235,12 @@ export default function Home() {
   const todayBillCount = activeDailySummary
     ? paymentModes.reduce((sum, payment) => sum + (activeDailySummary[payment]?.count || 0), 0)
     : todaySales.length;
+  const can = (permission) => !cloud || shop?.role === 'owner' || Boolean(shop?.permissions?.[permission]);
+  const canCreateOrders = can('create_orders');
+  const canManageOrders = can('manage_orders');
+  const canManageMenu = can('manage_menu');
+  const canViewReports = can('view_reports');
+  const canPrint = can('print_receipts');
   const subscriptionDaysRemaining = daysUntilExpiry(subscription?.ends_at);
   const subscriptionExpired = Boolean(subscription && (subscription.status !== 'active' || subscriptionDaysRemaining < 0));
 
@@ -267,7 +274,7 @@ export default function Home() {
   };
 
   const saveSale = async () => {
-    if (!cart.length || savingSale || subscriptionExpired) return;
+    if (!cart.length || savingSale || subscriptionExpired || !canCreateOrders) return;
     setSavingSale(true);
     try {
       const items = cart.map(({ id, name, plate, price, qty }) => ({ menuItemId: id || undefined, name, plate, price, qty }));
@@ -338,6 +345,7 @@ export default function Home() {
 
   const saveMenuItem = async (event) => {
     event.preventDefault();
+    if (!canManageMenu) return;
     const item = {
       id: editingId || crypto.randomUUID(),
       name: draft.name.trim(),
@@ -367,6 +375,7 @@ export default function Home() {
   };
 
   const removeMenuItem = async (item) => {
+    if (!canManageMenu) return;
     try {
       if (cloud && shop) await removeCloudMenuItem(shop.id, item.id);
       const next = menu.filter((entry) => entry.id !== item.id);
@@ -382,7 +391,7 @@ export default function Home() {
   };
 
   const printBill = (sale) => {
-    if (printingRef.current) return;
+    if (!canPrint || printingRef.current) return;
     printingRef.current = true;
     setPrintingBill(sale.billNumber);
     const releasePrintLock = () => {
@@ -442,6 +451,34 @@ export default function Home() {
     items: [{ name: 'Test momo', plate: 'Full', qty: 1, price: 1 }],
     total: 1,
   });
+
+  const toggleMenuItem = async (item) => {
+    if (!canManageMenu) return;
+    try {
+      const saved = await saveCloudMenuItem(shop.id, { ...item, active: item.active === false });
+      const next = menu.map((row) => row.id === item.id ? saved : row);
+      setMenu(next);
+      if (session) saveCloudCache(session.user.id, { shop, menu: next });
+      setNotice(`${item.name} ${saved.active ? 'enabled' : 'turned off'} for new orders.`);
+    } catch (error) { setNotice(`Availability not changed: ${error.message || 'Please try again.'}`); }
+  };
+
+  const openOrderHistory = async () => {
+    if (!canViewReports && !canManageOrders) return;
+    setHistoryLoading(true);
+    try { setOrderHistory(await loadSalesHistory(shop.id, { from: historyFrom, to: historyTo, paymentMode: historyPaymentMode })); setHistoryOpen(true); }
+    catch (error) { setNotice(`Order history not loaded: ${error.message || 'Please try again.'}`); }
+    finally { setHistoryLoading(false); }
+  };
+
+  const editOrder = (sale) => {
+    if (!canManageOrders || sale.orderStatus === 'cancelled') return;
+    setEditingOrder(sale);
+    setCustomer(sale.customer || '');
+    setMode(sale.paymentMode);
+    setCart((sale.items || []).map((item, index) => ({ cartId: `${item.menuItemId || item.name}-${item.plate || ''}-${index}`, id: item.menuItemId, name: item.name, plate: item.plate || 'Full', price: Number(item.price) || 0, qty: Number(item.qty) || 1 })));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const latest = todaySales[0];
 
@@ -521,10 +558,10 @@ export default function Home() {
             <ApperIcon name="Printer" size={17} />
             {printerOpen ? 'Close printer setup' : 'Printer setup'}
           </button>
-          <button onClick={() => setMenuOpen((open) => !open)} className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
+          {canManageMenu && <button onClick={() => setMenuOpen((open) => !open)} className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 text-sm font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4">
             <ApperIcon name="Settings2" size={17} />
             {menuOpen ? 'Close menu setup' : 'Manage menu'}
-          </button>
+          </button>}
         </div>
       </section>
 
@@ -559,7 +596,7 @@ export default function Home() {
               <p className="text-sm text-muted-foreground">Select the printer type you plan to use. The connection itself is managed by Android’s installed print service.</p>
             </div>
           </div>
-          <div className="grid gap-3 md:grid-cols-3">
+          {canViewReports && <div className="grid gap-3 md:grid-cols-3">
             {[
               { name: 'USB', icon: 'Cable', detail: 'Connect through a USB OTG adapter. Android may need a compatible printer app or print service.' },
               { name: 'Bluetooth', icon: 'Bluetooth', detail: 'Pair the printer in Android Settings first. Some thermal models need their maker’s print service.' },
@@ -624,6 +661,8 @@ export default function Home() {
                     <button onClick={() => removeMenuItem(item)} className="rounded-lg bg-destructive px-3 py-2 text-sm font-semibold text-destructive-foreground">Confirm remove</button>
                     <button onClick={() => setRemovingId(null)} className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-accent">Cancel</button>
                   </> : <>
+                    {!item.active && <span className="rounded-md bg-muted px-2 py-2 text-xs font-semibold text-muted-foreground">Unavailable</span>}
+                    <button onClick={() => toggleMenuItem(item)} className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-accent">{item.active === false ? 'Enable' : 'Turn off'}</button>
                     <button onClick={() => startEdit(item)} className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-accent">Edit</button>
                     <button onClick={() => setRemovingId(item.id)} className="rounded-lg border border-destructive/40 px-3 py-2 text-sm text-destructive hover:bg-destructive/10">Remove</button>
                   </>}
@@ -703,11 +742,11 @@ export default function Home() {
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Payment mode</p>
             <div className="mt-2 grid grid-cols-3 gap-2">
-              {PAYMENT_MODES.map((item) => <button key={item} onClick={() => setMode(item)} className={`rounded-lg border px-2 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mode === item ? 'border-highlight bg-highlight text-highlight-foreground' : 'border-border hover:bg-accent'}`}>{item}</button>)}
+              {paymentModes.map((item) => <button key={item} onClick={() => setMode(item)} className={`rounded-lg border px-2 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${mode === item ? 'border-highlight bg-highlight text-highlight-foreground' : 'border-border hover:bg-accent'}`}>{item}</button>)}
             </div>
           </div>
           <div className="mt-5 flex items-end justify-between"><span className="text-sm text-muted-foreground">Bill total</span><span className="metric-value text-4xl font-bold tabular-nums">{currency.format(total)}</span></div>
-          <button onClick={saveSale} disabled={!cart.length || savingSale || subscriptionExpired} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ApperIcon name="ReceiptText" size={18} />{subscriptionExpired ? 'Renew to create bills' : savingSale ? 'Saving bill…' : cloud && shop ? 'Save bill to shop' : 'Save bill on device'}</button>
+          <button onClick={saveSale} disabled={!cart.length || savingSale || subscriptionExpired || !canCreateOrders} className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ApperIcon name="ReceiptText" size={18} />{subscriptionExpired ? 'Renew to create bills' : !canCreateOrders ? 'Orders not permitted' : savingSale ? 'Saving bill…' : editingOrder ? 'Save bill changes' : cloud && shop ? 'Save bill to shop' : 'Save bill on device'}</button>
         </aside>
       </section>
 
@@ -715,17 +754,18 @@ export default function Home() {
         <div className="flex items-end justify-between"><div><p className="text-sm text-muted-foreground">Today at a glance · India time</p><h2 className="text-xl font-bold">Sales by payment mode</h2></div><span className="text-sm text-muted-foreground">{todayBillCount} bills</span></div>
         <div className="grid gap-3 md:grid-cols-3">
           {paymentTotals.map(({ payment, amount, count }) => <div key={payment} className="flex items-end justify-between rounded-xl border border-border bg-card px-4 py-4"><div><p className="text-sm font-medium">{payment}</p><p className="mt-1 text-xs text-muted-foreground">{count} bills</p></div><p className="metric-value text-2xl font-bold tabular-nums">{currency.format(amount)}</p></div>)}
-        </div>
+        </div>}
       </section>
 
       <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <div className="flex items-center justify-between border-b border-border px-4 py-4"><div><p className="text-xs uppercase tracking-wider text-muted-foreground">{cloud && shop ? `Saved to ${shop.name}` : 'Saved to this device'}</p><h2 className="font-semibold">Recent bills</h2></div><span className="text-xs text-muted-foreground">Newest first</span></div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-4"><div><p className="text-xs uppercase tracking-wider text-muted-foreground">{cloud && shop ? `Saved to ${shop.name}` : 'Saved to this device'}</p><h2 className="font-semibold">Recent bills</h2></div>{cloud && (canViewReports || canManageOrders) && <button disabled={historyLoading} onClick={openOrderHistory} className="rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-accent disabled:opacity-50">{historyLoading ? 'Loading…' : 'Order history'}</button>}</div>
         {!todaySales.length ? <div className="px-4 py-10 text-center"><ApperIcon name="Receipt" size={28} className="mx-auto text-muted-foreground" /><p className="mt-3 font-medium">No bills yet today</p><p className="mt-1 text-sm text-muted-foreground">Saved bills will appear here and update the payment totals.</p></div> : (
           <div className="divide-y divide-border">
             {todaySales.slice(0, 8).map((sale) => <div key={sale.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div><p className="font-mono text-sm font-semibold">{sale.billNumber}</p><p className="mt-1 text-xs text-muted-foreground">{new Date(sale.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · {sale.customer} · {sale.paymentMode}</p><p className="mt-1 text-xs text-muted-foreground">{sale.items.map((item) => `${item.name} ${item.plate || ''} × ${item.qty}`).join(' · ')}</p></div><div className="flex items-center gap-4"><span className="font-semibold tabular-nums">{currency.format(sale.total)}</span><button onClick={() => printBill(sale)} disabled={Boolean(printingBill)} aria-label={printingBill ? 'Print dialog open' : `Print bill ${sale.billNumber}`} title={printingBill ? 'Finish or close the current print dialog first' : 'Print bill'} className="grid h-10 w-10 place-items-center rounded-lg border border-border hover:bg-accent disabled:cursor-wait disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ApperIcon name="Printer" size={17} /></button></div></div>)}
           </div>
         )}
       </section>
+      {historyOpen && <section className="space-y-3 rounded-xl border border-border bg-card p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Order history</h2><button onClick={() => setHistoryOpen(false)} className="text-sm underline">Close</button></div><div className="grid gap-2 sm:grid-cols-4"><label className="text-xs">From<input type="date" value={historyFrom} onChange={(event) => setHistoryFrom(event.target.value)} className="mt-1 h-10 w-full rounded border border-input bg-background px-2" /></label><label className="text-xs">To<input type="date" value={historyTo} onChange={(event) => setHistoryTo(event.target.value)} className="mt-1 h-10 w-full rounded border border-input bg-background px-2" /></label><label className="text-xs">Payment<select value={historyPaymentMode} onChange={(event) => setHistoryPaymentMode(event.target.value)} className="mt-1 h-10 w-full rounded border border-input bg-background px-2"><option value="">All modes</option>{paymentModes.map((pm) => <option key={pm}>{pm}</option>)}</select></label><button onClick={openOrderHistory} disabled={historyLoading} className="self-end rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground">Apply filters</button></div>{!orderHistory.length ? <p className="py-6 text-center text-sm text-muted-foreground">No orders match these filters.</p> : <div className="divide-y divide-border">{orderHistory.map((sale) => <div key={sale.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="font-mono text-sm font-semibold">{sale.billNumber} {sale.orderStatus === 'cancelled' ? '· Cancelled' : ''}</p><p className="text-xs text-muted-foreground">{new Date(sale.createdAt).toLocaleString('en-IN')} · {sale.paymentMode} · {sale.customer}</p><p className="text-xs text-muted-foreground">{sale.items.map((item) => `${item.name} ${item.plate || ''} × ${item.qty}`).join(' · ')}</p></div><div className="flex items-center gap-2"><b>{currency.format(sale.total)}</b>{canManageOrders && <button onClick={() => editOrder(sale)} className="rounded border border-border px-3 py-2 text-sm hover:bg-accent">Edit</button>}{canPrint && <button onClick={() => printBill(sale)} className="rounded border border-border px-3 py-2 text-sm hover:bg-accent">Print</button>}</div></div>)}</div>}</section>}
       <p className="text-xs leading-relaxed text-muted-foreground">{cloud && shop ? 'Shop menu and sales sync across signed-in devices. Bills saved while offline stay on this device and sync when the connection returns.' : 'Device-only mode stores menu changes and bills in this browser. Clearing browser data removes them.'}</p>
     </div>
   );

@@ -242,7 +242,8 @@ export default function Home() {
   const canPrint = can('print_receipts');
   const subscriptionAccessEnd = subscription?.payment_status === 'trial' ? subscription.trial_ends_at || subscription.ends_at : subscription?.ends_at;
   const subscriptionDaysRemaining = daysUntilExpiry(subscriptionAccessEnd);
-  const subscriptionExpired = Boolean(subscription && (subscription.status !== 'active' || subscription.payment_status === 'cancelled' || (subscription.payment_status === 'trial' ? subscriptionDaysRemaining < 0 : subscriptionDaysRemaining < -Number(subscription.grace_days || 0))));
+  const subscriptionMissing = Boolean(cloud && shop && !subscription);
+  const subscriptionExpired = Boolean(cloud && shop && (!subscription || subscription.status !== 'active' || subscription.payment_status === 'cancelled' || (subscription.payment_status === 'trial' ? subscriptionDaysRemaining < 0 : subscriptionDaysRemaining < -Number(subscription.grace_days || 0))));
 
   const addItem = (item, plate) => {
     if (item.active === false || subscriptionExpired) return;
@@ -595,6 +596,13 @@ export default function Home() {
 
       {adminOpen && platformAdmin && <PlatformAdminPanel session={session} onClose={() => setAdminOpen(false)} />}
       {cloud && shop && can('manage_staff') && <ShopStaffPanel session={session} shop={shop} canManageStaff={can('manage_staff')} />}
+
+      {subscriptionMissing && (
+        <section className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3">
+          <ApperIcon name="CircleAlert" size={19} className="mt-0.5 shrink-0 text-warning" />
+          <div><h2 className="font-semibold">Subscription not configured</h2><p className="mt-1 text-sm text-muted-foreground">Your shop account is connected, but the POS administrator has not set a plan and renewal date yet. Billing actions are paused until it is configured.</p></div>
+        </section>
+      )}
 
       {cloud && subscription && (
         <section className={'flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 ' + (subscriptionExpired || subscriptionDaysRemaining <= 7 ? 'border-warning/40 bg-warning/10' : 'border-border bg-card')}>

@@ -49,11 +49,8 @@ as $$
       and s.account_status = 'active'
       and sub.status = 'active'
       and sub.payment_status <> 'cancelled'
-      and ((now() at time zone 'Asia/Kolkata')::date) >= sub.starts_at
-      and (
-        (sub.payment_status = 'trial' and ((now() at time zone 'Asia/Kolkata')::date) <= coalesce(sub.trial_ends_at, sub.ends_at))
-        or (sub.payment_status <> 'trial' and ((now() at time zone 'Asia/Kolkata')::date) <= sub.ends_at + sub.grace_days)
-      )
+      and current_date >= sub.starts_at
+      and current_date <= sub.ends_at + sub.grace_days
       and (m.role = 'owner' or coalesce((m.permissions ->> required_permission)::boolean, false))
   );
 $$;
@@ -78,11 +75,8 @@ as $$
       and s.account_status = 'active'
       and sub.status = 'active'
       and sub.payment_status <> 'cancelled'
-      and ((now() at time zone 'Asia/Kolkata')::date) >= sub.starts_at
-      and (
-        (sub.payment_status = 'trial' and ((now() at time zone 'Asia/Kolkata')::date) <= coalesce(sub.trial_ends_at, sub.ends_at))
-        or (sub.payment_status <> 'trial' and ((now() at time zone 'Asia/Kolkata')::date) <= sub.ends_at + sub.grace_days)
-      )
+      and current_date >= sub.starts_at
+      and current_date <= sub.ends_at + sub.grace_days
   );
 $$;
 revoke all on function public.can_use_shop_pos(uuid) from public;
@@ -207,20 +201,9 @@ grant select on public.platform_audit_log to authenticated;
 
 -- Shop details are visible to members of that tenant, but never to other shops.
 drop policy if exists "shop_member_read" on public.shops;
-drop policy if exists "shop_owner_read" on public.shops;
-drop policy if exists "shop_owner_update" on public.shops;
 create policy "shop_member_read" on public.shops for select to authenticated
-  using (
-    public.has_shop_permission(id, 'create_orders')
-    or public.has_shop_permission(id, 'manage_menu')
-    or public.has_shop_permission(id, 'view_reports')
-    or public.has_shop_permission(id, 'manage_staff')
-    or public.has_shop_permission(id, 'print_receipts')
-    or public.has_shop_permission(id, 'manage_profile')
-  );
-create policy "shop_owner_or_manager_update" on public.shops for update to authenticated
-  using (public.has_shop_permission(id, 'manage_profile'))
-  with check (public.has_shop_permission(id, 'manage_profile'));
+  using (exists (select 1 from public.shop_memberships m where m.shop_id = shops.id and m.user_id = (select auth.uid())));
+-- Keep owner read policy for existing owner access.
 -- Membership managers can see the team in their own shop.
 drop policy if exists "members_manage_staff_read" on public.shop_memberships;
 create policy "members_manage_staff_read" on public.shop_memberships for select to authenticated
@@ -243,7 +226,7 @@ create policy "menu_admin_delete" on public.menu_items for delete to authenticat
 
 drop policy if exists "sales_members_read" on public.sales;
 create policy "sales_members_read" on public.sales for select to authenticated
-  using (public.has_shop_permission(shop_id, 'view_reports') or public.has_shop_permission(shop_id, 'manage_orders') or (public.has_shop_permission(shop_id, 'print_receipts') and created_by_user_id = (select auth.uid())));
+  using (public.has_shop_permission(shop_id, 'view_reports') or public.has_shop_permission(shop_id, 'create_orders'));
 drop policy if exists "sales_members_insert" on public.sales;
 create policy "sales_members_insert" on public.sales for insert to authenticated
   with check (
@@ -295,18 +278,6 @@ drop trigger if exists sales_validate_items_and_payment_mode on public.sales;
 create trigger sales_validate_items_and_payment_mode
 before insert or update of payment_mode, items on public.sales
 for each row execute function public.validate_sale_items_and_payment_mode();
-
-create or replace view public.sales_daily_summary with (security_invoker = true) as
-  select
-    shop_id,
-    (created_at at time zone 'Asia/Kolkata')::date as business_date,
-    payment_mode,
-    count(*)::bigint as bill_count,
-    sum(total)::numeric(12,2) as total
-  from public.sales
-  where order_status <> 'cancelled'
-  group by shop_id, (created_at at time zone 'Asia/Kolkata')::date, payment_mode;
-grant select on public.sales_daily_summary to authenticated;
 
 -- Seed payment choices for new shops created by the owner API via a trigger.
 create or replace function public.seed_shop_payment_modes()

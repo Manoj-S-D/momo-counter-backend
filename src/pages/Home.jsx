@@ -4,6 +4,7 @@ import ApperIcon from '@/components/ApperIcon';
 import PlatformAdminPanel from '@/components/PlatformAdminPanel';
 import ShopStaffPanel from '@/components/ShopStaffPanel';
 import { addSaleToDailySummary, emptyDailySummary, getBusinessDate, PAYMENT_MODES } from '@/utils/posMetrics';
+import { printEscPosReceipt } from '@/services/bluetoothPrinter';
 
 export const route = { path: '/', layout: 'public', access: 'public' };
 export const nav = { label: 'Counter', icon: 'ShoppingBasket', order: 1 };
@@ -89,12 +90,16 @@ export default function Home() {
   const [printerOpen, setPrinterOpen] = useState(false);
   const [printingBill, setPrintingBill] = useState(null);
   const printingRef = useRef(false);
+  const directBluetoothPortRef = useRef(null);
+  const [directBluetoothConnected, setDirectBluetoothConnected] = useState(false);
+  const [directBluetoothBusy, setDirectBluetoothBusy] = useState(false);
   const [printerMethod, setPrinterMethod] = useState(() => loadLocal('momo-counter-printer-method-v1', 'USB'));
   const [paperWidth, setPaperWidth] = useState(() => loadLocal('momo-counter-printer-width-v1', 58));
   const [editingId, setEditingId] = useState(null);
   const [removingId, setRemovingId] = useState(null);
   const [draft, setDraft] = useState({ name: '', category: 'Veg', halfPrice: '', fullPrice: '', active: true });
   const cloud = getPosBackend();
+  const directSerialSupported = typeof navigator !== 'undefined' && 'serial' in navigator;
   const [session, setSession] = useState(null);
   const [shop, setShop] = useState(null);
   const [cloudLoading, setCloudLoading] = useState(Boolean(cloud));
@@ -413,7 +418,36 @@ export default function Home() {
     }
   };
 
-  const printBill = (sale) => {
+  const connectDirectBluetoothPrinter = async () => {
+    if (!directSerialSupported) {
+      setNotice('Direct Bluetooth printing is not supported in this browser. Use the system print option.');
+      return;
+    }
+    setDirectBluetoothBusy(true);
+    setNotice('');
+    try {
+      const port = await navigator.serial.requestPort();
+      if (!port.readable || !port.writable) await port.open({ baudRate: 9600 });
+      const previous = directBluetoothPortRef.current;
+      if (previous && previous !== port) await previous.close().catch(() => {});
+      directBluetoothPortRef.current = port;
+      setDirectBluetoothConnected(true);
+      setNotice('Bluetooth serial printer connected. Bills will send directly while this page stays open.');
+    } catch (error) {
+      if (error?.name !== 'NotFoundError') setNotice('Could not connect to the printer: ' + (error.message || 'Check pairing and try again.'));
+    } finally {
+      setDirectBluetoothBusy(false);
+    }
+  };
+
+  const disconnectDirectBluetoothPrinter = async () => {
+    const port = directBluetoothPortRef.current;
+    directBluetoothPortRef.current = null;
+    setDirectBluetoothConnected(false);
+    try { if (port?.readable || port?.writable) await port.close(); } catch { /* The printer may already be disconnected. */ }
+  };
+
+  const printBill = async (sale) => {
     if (!canPrint || printingRef.current) return;
     printingRef.current = true;
     setPrintingBill(sale.billNumber);
@@ -422,6 +456,20 @@ export default function Home() {
       printingRef.current = false;
       setPrintingBill(null);
     };
+    const directPort = directBluetoothPortRef.current;
+    if (directPort) {
+      try {
+        await printEscPosReceipt(directPort, sale, cloud && shop?.name ? shop.name : 'Momo Counter', paperWidth);
+        setNotice('Bill ' + sale.billNumber + ' sent to the connected Bluetooth printer.');
+      } catch (error) {
+        directBluetoothPortRef.current = null;
+        setDirectBluetoothConnected(false);
+        setNotice('Direct printing failed: ' + (error.message || 'Reconnect the printer and try again.'));
+      } finally {
+        releasePrintLock();
+      }
+      return;
+    }
     const receipt = window.open('', '_blank', 'width=420,height=640');
     if (!receipt) {
       releasePrintLock();
@@ -624,14 +672,14 @@ export default function Home() {
             <div className="grid h-10 w-10 place-items-center rounded-xl bg-secondary text-secondary-foreground"><ApperIcon name="Printer" size={19} /></div>
             <div>
               <h2 className="text-xl font-bold">Printer setup</h2>
-              <p className="text-sm text-muted-foreground">Select the printer type you plan to use. The connection itself is managed by Android’s installed print service.</p>
+              <p className="text-sm text-muted-foreground">Use the system print screen, or connect a compatible Bluetooth serial printer for direct receipt output.</p>
             </div>
           </div>
-          {canViewReports && <>
+          {canPrint && <>
           <div className="grid gap-3 md:grid-cols-3">
             {[
               { name: 'USB', icon: 'Cable', detail: 'Connect through a USB OTG adapter. Android may need a compatible printer app or print service.' },
-              { name: 'Bluetooth', icon: 'Bluetooth', detail: 'Pair the printer in Android Settings first. Some thermal models need their maker’s print service.' },
+              { name: 'Bluetooth', icon: 'Bluetooth', detail: 'Pair the printer with Android, then use direct serial printing below when Chrome supports it.' },
               { name: 'Wi-Fi / Ethernet', icon: 'Wifi', detail: 'Connect the printer and phone to the same network, then add it through Android’s print service.' },
             ].map((option) => (
               <button key={option.name} onClick={() => savePrinterMethod(option.name)} className={`rounded-xl border-2 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${printerMethod === option.name ? 'border-highlight bg-highlight/10' : 'border-border hover:bg-accent'}`}>
@@ -649,10 +697,27 @@ export default function Home() {
             </label>
             <button onClick={testPrint} className="flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground hover:opacity-90"><ApperIcon name="PrinterCheck" size={16} />Print test receipt</button>
           </div>
+          {directSerialSupported ? (
+            <div className="mt-4 rounded-xl border border-border bg-background p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold">Android Chrome direct Bluetooth</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">Pair the KP307 in Android Bluetooth settings, then choose its Bluetooth serial port in Chrome. After connecting, bill printing sends an ESC/POS receipt without opening the browser print screen.</p>
+                  <p role="status" className="mt-2 text-xs font-medium">{directBluetoothConnected ? 'Bluetooth printer connected for this page.' : 'Printer not connected.'}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={directBluetoothBusy} onClick={connectDirectBluetoothPrinter} className="min-h-10 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-50">{directBluetoothBusy ? 'Connecting…' : directBluetoothConnected ? 'Change printer' : 'Connect Bluetooth printer'}</button>
+                  {directBluetoothConnected && <button type="button" onClick={disconnectDirectBluetoothPrinter} className="min-h-10 rounded-lg border border-border px-4 text-sm font-semibold">Disconnect</button>}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-4 rounded-lg border border-border bg-background p-4 text-sm text-muted-foreground">This browser does not expose serial Bluetooth printing. Use Chrome on Android with Web Serial support, or use the system print option.</p>
+          )}
           </>}
           <div className="mt-4 rounded-lg bg-muted/60 p-4 text-sm leading-relaxed">
             <p className="font-semibold">How printing works</p>
-            <p className="mt-1 text-muted-foreground">Connect or pair the printer in Android, and install its print service if needed. Print test receipt opens the Android/browser print screen so you can select the printer. USB OTG, Bluetooth, and Wi-Fi work only when the printer’s Android print service supports that connection. The app cannot silently pair or send generic commands to every printer.</p>
+            <p className="mt-1 text-muted-foreground">Connect or pair the printer in Android, and install its print service if needed. If a Bluetooth serial printer is connected above, the test receipt and bills send directly using ESC/POS. Otherwise, the test receipt opens the Android print screen. USB OTG, Wi-Fi, and printers without serial Bluetooth continue through the Android print service.</p>
           </div>
         </section>
       )}

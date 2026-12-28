@@ -31,8 +31,7 @@ Parameters:
     Type: String
     Default: ap-south-1
 Conditions:
-  RemindersEnabled: !And
-    - !Equals [!Ref EnableReminders, 'true']
+  RemindersEnabled: !Equals [!Ref EnableReminders, 'true']
   EmailRemindersEnabled: !And
     - !Condition RemindersEnabled
     - !Not [!Equals [!Ref SesSenderEmail, '']]

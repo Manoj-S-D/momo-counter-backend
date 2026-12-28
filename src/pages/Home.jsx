@@ -450,7 +450,7 @@ export default function Home() {
       .total{font-size:15px;font-weight:bold}
       .foot{margin:12px 0 0}
       @media print{html,body{height:auto;min-height:0}}
-    </style></head><body><h1>Momo Counter</h1><p class="muted">Customer Bill</p><hr><p class="meta">Bill: ${escapeHtml(sale.billNumber)}<br>Date: ${escapeHtml(new Date(sale.createdAt).toLocaleString('en-IN'))}<br>Customer: ${escapeHtml(sale.customer)}<br>Paid via: ${escapeHtml(sale.paymentMode)}</p><hr><table>${rows}<tr><td class="total">Total</td><td class="amount total">₹${escapeHtml(sale.total)}</td></tr></table><hr><p class="foot">Thank you! Visit again.</p></body></html>`;
+    </style></head><body><h1>${escapeHtml(cloud && shop?.name ? shop.name : 'Momo Counter')}</h1><p class="muted">Customer Bill</p><hr><p class="meta">Bill: ${escapeHtml(sale.billNumber)}<br>Date: ${escapeHtml(new Date(sale.createdAt).toLocaleString('en-IN'))}<br>Customer: ${escapeHtml(sale.customer)}<br>Paid via: ${escapeHtml(sale.paymentMode)}</p><hr><table>${rows}<tr><td class="total">Total</td><td class="amount total">₹${escapeHtml(sale.total)}</td></tr></table><hr><p class="foot">Thank you! Visit again.</p></body></html>`;
     receipt.onafterprint = () => { releasePrintLock(); receipt.close(); };
     receipt.onbeforeunload = releasePrintLock;
     receipt.document.open();

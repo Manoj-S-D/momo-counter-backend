@@ -99,7 +99,7 @@ export default function Home() {
   const [removingId, setRemovingId] = useState(null);
   const [draft, setDraft] = useState({ name: '', category: 'Veg', halfPrice: '', fullPrice: '', active: true });
   const cloud = getPosBackend();
-  const directSerialSupported = typeof navigator !== 'undefined' && 'serial' in navigator;
+  const directSerialSupported = typeof navigator !== 'undefined' && typeof navigator.serial?.requestPort === 'function';
   const [session, setSession] = useState(null);
   const [shop, setShop] = useState(null);
   const [cloudLoading, setCloudLoading] = useState(Boolean(cloud));
@@ -420,7 +420,7 @@ export default function Home() {
 
   const connectDirectBluetoothPrinter = async () => {
     if (!directSerialSupported) {
-      setNotice('Direct Bluetooth printing is not supported in this browser. Use the system print option.');
+      setNotice('This browser does not expose Bluetooth serial access. Open the POS in current Chrome on Android, not inside another app, then tap Bluetooth again.');
       return;
     }
     setDirectBluetoothBusy(true);
@@ -682,7 +682,7 @@ export default function Home() {
               { name: 'Bluetooth', icon: 'Bluetooth', detail: 'Pair the printer with Android, then use direct serial printing below when Chrome supports it.' },
               { name: 'Wi-Fi / Ethernet', icon: 'Wifi', detail: 'Connect the printer and phone to the same network, then add it through Android’s print service.' },
             ].map((option) => (
-              <button key={option.name} onClick={() => savePrinterMethod(option.name)} className={`rounded-xl border-2 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${printerMethod === option.name ? 'border-highlight bg-highlight/10' : 'border-border hover:bg-accent'}`}>
+              <button key={option.name} onClick={() => { savePrinterMethod(option.name); if (option.name === 'Bluetooth') connectDirectBluetoothPrinter(); }} className={`rounded-xl border-2 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${printerMethod === option.name ? 'border-highlight bg-highlight/10' : 'border-border hover:bg-accent'}`}>
                 <span className="flex items-center gap-2 font-semibold"><ApperIcon name={option.icon} size={17} />{option.name}{printerMethod === option.name && <span className="ml-auto text-xs text-highlight">Preferred</span>}</span>
                 <span className="mt-2 block text-xs leading-relaxed text-muted-foreground">{option.detail}</span>
               </button>
@@ -712,7 +712,7 @@ export default function Home() {
               </div>
             </div>
           ) : (
-            <p className="mt-4 rounded-lg border border-border bg-background p-4 text-sm text-muted-foreground">This browser does not expose serial Bluetooth printing. Use Chrome on Android with Web Serial support, or use the system print option.</p>
+            <p className="mt-4 rounded-lg border border-border bg-background p-4 text-sm text-muted-foreground">Direct Bluetooth is unavailable in this browser. Open the POS in current Chrome on Android rather than an in-app browser, then tap Bluetooth again. The system print option remains available.</p>
           )}
           </>}
           <div className="mt-4 rounded-lg bg-muted/60 p-4 text-sm leading-relaxed">
